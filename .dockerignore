@@ -1,0 +1,11 @@
+.git
+.cache
+bin
+dist
+web/node_modules
+web/.next
+web/out
+*.log
+
+.env
+.env.*

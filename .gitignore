@@ -1,0 +1,30 @@
+# build
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+
+# local env + secrets
+.env
+.env.local
+*.pem
+*.key
+
+# runtime
+/.cache/
+/tmp/
+*.log
+
+# frontend
+web/node_modules/
+web/.next/
+web/out/
+browser-bridge/node_modules/
+
+# editor / OS
+.DS_Store
+.idea/
+.vscode/
+
+*.tsbuildinfo

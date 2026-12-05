@@ -1,0 +1,170 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { api, downloadFile, errMessage, jsonInit } from "@/lib/api";
+import { useEngagement } from "@/lib/engagement";
+import { useApi } from "@/lib/hooks";
+import type { Engagement, ScopeRules } from "@/lib/types";
+import ScopeEditor from "@/components/ScopeEditor";
+import { Button, Card, ErrorBox, EmptyState, Field, Loading, PageHeader, Pill, Stat, fmtTime, scopeSummary } from "@/components/ui";
+
+export default function EngagementsPage() {
+  const { engagements, selected, selectedId, select, refresh, loading, error: listError } = useEngagement();
+  const [name, setName] = useState("");
+  const [createRules, setCreateRules] = useState<ScopeRules>({});
+  const [createValid, setCreateValid] = useState(false);
+  const [editRules, setEditRules] = useState<ScopeRules>({});
+  const [editValid, setEditValid] = useState(false);
+  const [createError, setCreateError] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const [aiScopeDesc, setAiScopeDesc] = useState("");
+  const [scopeDraft, setScopeDraft] = useState<ScopeRules | null>(null);
+  const [scopeDraftKey, setScopeDraftKey] = useState(0);
+  const [aiScopeBusy, setAiScopeBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [checkTarget, setCheckTarget] = useState("https://app.example.com/api");
+  const [checkResult, setCheckResult] = useState<Record<string, unknown> | null>(null);
+  const [checkError, setCheckError] = useState("");
+
+  const coverage = useApi<{ total: number; tested: number; untested: number; percent: number }>(
+    selected ? `/api/engagements/${selected.id}/coverage` : null
+  );
+
+  useEffect(() => {
+    if (selected) setEditRules((selected.scope_rules || {}) as ScopeRules);
+  }, [selected]);
+
+  const create = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreateError(""); setCreating(true);
+    if (!createValid) { setCreateError("Add at least one valid include scope row (default deny)."); setCreating(false); return; }
+    try {
+      const eng = await api<Engagement>("/api/engagements", jsonInit("POST", { name, scope_rules: createRules }));
+      select(eng.id);
+      refresh();
+      setName("");
+      setCheckResult(null);
+    } catch (e) { setCreateError(errMessage(e)); }
+    finally { setCreating(false); }
+  };
+
+  const saveScope = async () => {
+    if (!selected) return;
+    setSaveError(""); setSaving(true);
+    if (!editValid) { setSaveError("Add at least one valid include scope row (default deny)."); setSaving(false); return; }
+    try {
+      await api(`/api/engagements/${selected.id}`, jsonInit("PATCH", { scope_rules: editRules }));
+      refresh();
+    } catch (e) { setSaveError(errMessage(e)); }
+    finally { setSaving(false); }
+  };
+
+  const draftScope = async () => {
+    if (!aiScopeDesc.trim()) return;
+    setAiScopeBusy(true); setCreateError("");
+    try {
+      const out = await api<{ text: string; error?: string; draft?: ScopeRules }>("/api/helper", jsonInit("POST", { engagement_id: selected?.id, message: aiScopeDesc, kind: "scope" }));
+      if (out.draft) { setScopeDraft(out.draft); setScopeDraftKey(k => k + 1); }
+      if (out.error) setCreateError(out.error);
+    } catch (e) { setCreateError(errMessage(e)); }
+    finally { setAiScopeBusy(false); }
+  };
+  const check = async () => {
+    if (!selected) return;
+    setCheckError(""); setCheckResult(null);
+    try {
+      const out = await api<Record<string, unknown>>(`/api/engagements/${selected.id}/scope-check`, jsonInit("POST", { target: checkTarget }));
+      setCheckResult(out);
+    } catch (e) { setCheckError(errMessage(e)); }
+  };
+
+  const remove = async () => {
+    if (!selected) return;
+    if (!confirm(`Delete engagement "${selected.name}"? This cascades assets, tasks, findings, evidence and tool calls.`)) return;
+    try {
+      await api(`/api/engagements/${selected.id}?confirm=true`, { method: "DELETE" });
+      select("");
+      refresh();
+    } catch (e) { setSaveError(errMessage(e)); }
+  };
+
+  return (
+    <div className="stack" style={{ gap: 20 }}>
+      <PageHeader title="Engagements" description="Authorized scope, assets and tasks live under one engagement. The top bar keeps your selection." />
+      <div className="grid grid-2">
+        <Card>
+          <h2>New engagement</h2>
+          <form className="stack" onSubmit={create}>
+            <Field label="Name"><input value={name} onChange={e => setName(e.target.value)} placeholder="ACME internal Q4" required /></Field>
+            <div className="field"><span>Scope</span>
+              <div className="row" style={{ marginBottom: 8 }}><input value={aiScopeDesc} onChange={e => setAiScopeDesc(e.target.value)} placeholder="AI draft scope: describe targets, e.g. lab at 127.0.0.1:18080 excluding /admin" style={{ flex: 1 }} /><Button type="button" variant="ghost" onClick={draftScope} disabled={aiScopeBusy || !aiScopeDesc.trim()}>{aiScopeBusy ? "Drafting…" : "AI draft scope"}</Button></div>
+              <ScopeEditor key={`create-scope-${scopeDraftKey}`} initial={scopeDraft || undefined} onChange={(r, ok) => { setCreateRules(r); setCreateValid(ok); }} />
+            </div>
+            <div className="row"><Button type="submit" disabled={creating || !createValid}>{creating ? "Creating…" : "Create engagement"}</Button><span className="muted small">Empty scope is blocked; excludes always win.</span></div>
+            {createError ? <ErrorBox message={createError} /> : null}
+          </form>
+        </Card>
+        <Card>
+          <h2>Engagements</h2>
+          {loading ? <Loading /> : null}
+          {listError ? <ErrorBox message={listError} /> : null}
+          {!loading && engagements.length === 0 ? <EmptyState title="No engagements" hint="Create the first authorized scope to start." /> : null}
+          {engagements.length ? (
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Name</th><th>Scope</th><th>Created</th><th></th></tr></thead>
+                <tbody>
+                  {engagements.map(e => (
+                    <tr key={e.id} style={e.id === selectedId ? { background: "var(--selected)" } : undefined}>
+                      <td><strong>{e.name}</strong><div className="muted mono small">{e.id.slice(0, 8)}</div></td>
+                      <td className="muted">{scopeSummary(e.scope_rules)}</td>
+                      <td className="muted small">{fmtTime(e.created_at)}</td>
+                      <td className="right"><Button variant={e.id === selectedId ? "primary" : "ghost"} className="btn-sm" onClick={() => select(e.id)}>{e.id === selectedId ? "Selected" : "Select"}</Button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </Card>
+      </div>
+
+      {selected ? (
+        <>
+          <PageHeader title={selected.name} description={<span className="mono">{selected.id}</span>}
+            actions={<>
+              <Button variant="ghost" onClick={() => downloadFile(`/api/engagements/${selected.id}/report.md?download=1`, `hackbot-${selected.name.replace(/\s+/g, "-")}.md`)}>Download report .md</Button>
+              <Button variant="danger" onClick={remove}>Delete</Button>
+            </>} />
+          <div className="grid grid-4">
+            <Stat label="Assets" value={coverage.data?.total ?? "—"} sub={coverage.data ? `${coverage.data.tested} tested` : undefined} />
+            <Stat label="Coverage" value={coverage.data ? `${coverage.data.percent.toFixed(0)}%` : "—"} sub="anchored fact/finding" />
+            <Stat label="Tasks" value={engagements.find(e => e.id === selectedId) ? `${selected.id.slice(0, 8)}…` : "—"} sub="open Tasks for the list" />
+            <Stat label="Scope" value={scopeSummary(selected.scope_rules)} sub="hard gate" />
+          </div>
+          <div className="grid grid-2">
+            <Card>
+              <h2>Scope rules</h2>
+              <ScopeEditor key={selected.id} initial={selected.scope_rules as ScopeRules} onChange={(r, ok) => { setEditRules(r); setEditValid(ok); }} />
+              <div className="row" style={{ marginTop: 10 }}><Button onClick={saveScope} disabled={saving || !editValid}>{saving ? "Saving…" : "Save scope"}</Button></div>
+              {saveError ? <ErrorBox message={saveError} /> : null}
+            </Card>
+            <Card>
+              <h2>Scope check</h2>
+              <Field label="Target (URL / host / CIDR)"><input value={checkTarget} onChange={e => setCheckTarget(e.target.value)} /></Field>
+              <div className="row" style={{ marginTop: 10 }}><Button onClick={check}>Test target</Button></div>
+              {checkError ? <ErrorBox message={checkError} /> : null}
+              {checkResult ? (
+                <div className="stack" style={{ marginTop: 12 }}>
+                  <div className="row"><Pill tone={checkResult.allowed ? "ok" : "bad"}>{checkResult.allowed ? "ALLOWED" : "DENIED"}</Pill><span className="muted small">{String(checkResult.reason || "")}</span></div>
+                  <pre className="json-block">{JSON.stringify(checkResult, null, 2)}</pre>
+                </div>
+              ) : <p className="muted small" style={{ marginTop: 10 }}>Runs the same compiled scope engine as the tool gate.</p>}
+            </Card>
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}

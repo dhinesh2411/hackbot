@@ -1,0 +1,215 @@
+export type UUID = string;
+
+export interface Engagement {
+  id: UUID; name: string; scope_rules: Record<string, unknown>;
+  created_at: string; updated_at: string;
+}
+export interface Asset {
+  id: UUID; engagement_id: UUID; type: string; value: string;
+  parent_id: UUID | null; discovered_by: string; created_at: string;
+  tested?: boolean; findings_count?: number; last_activity_at?: string | null;
+}
+export interface Task {
+  id: UUID; engagement_id: UUID; goal: string; status: string;
+  llm_profile_id: UUID | null; budget_tokens: number; budget_turns: number;
+  tokens_used: number; turns_used: number; max_workers: number;
+  worker_rotation_enabled: boolean; campaign_id: string | null; incident_notes: string;
+  approval_mode: string; tool_ids: string[];
+  error: string; started_at: string | null;
+  finished_at: string | null; created_at: string; updated_at: string;
+}
+export interface TaskDetail extends Task {
+  role_profiles?: Record<string, UUID>;
+  findings_count?: number; pending_approvals?: number; session_count?: number;
+  coverage_total: number; coverage_tested: number; coverage_percent: number;
+}
+export interface SessionDebug {
+  session_id: UUID; system_prompt: string; user_prompt: string;
+  tools: Array<{ name: string; source: string; risk?: string }>;
+  skills: Array<{ id: UUID; name: string; source: string }>;
+  model: string; created_at: string;
+}
+export interface Skill {
+  id: UUID; name: string; description: string; source: string;
+  content: string; files: Array<{ name: string; content: string }>;
+  created_at: string; updated_at: string;
+}
+export interface AgentDefinition {
+  id: UUID; name: string; base_role: string; system_prompt: string;
+  tool_ids: string[]; skill_ids: string[];
+  llm_profile_id: UUID | null; created_by: string;
+  created_at: string; updated_at: string;
+}
+export interface Session {
+  id: UUID; task_id: UUID; agent_role: string; model_profile: string;
+  parent_session_id: UUID | null; intent_node_id: UUID | null;
+  opencode_session_id: string | null; status: string; error: string;
+  started_at: string; ended_at: string | null;
+}
+export interface ToolCall {
+  id: UUID; session_id: UUID; tool_name: string; input: unknown;
+  output?: unknown; raw_event?: unknown; approved: boolean; status: string;
+  target: string; scope_verdict?: unknown; evidence_id: UUID | null;
+  error: string; started_at: string | null; finished_at: string | null;
+  created_at: string;
+}
+export interface Approval {
+  id: UUID; tool_call_id: UUID; rule_matched: string | null;
+  decided_by: string | null; decided_by_user: string | null;
+  decision: string; reason: string; expires_at: string | null;
+  decided_at: string | null; created_at: string;
+}
+export interface ApprovalQueueItem extends Approval {
+  tool_name: string; tool_input: unknown; target: string;
+  tool_call_status: string; task_id: UUID; task_goal: string;
+  engagement_id: UUID; engagement_name: string; session_id: UUID;
+  agent_role: string;
+}
+export interface ApprovalRule {
+  id: UUID; name: string; priority: number; match_type: string;
+  pattern: string; pattern_jsonb: unknown; tool_pattern: string;
+  effect: string; auto_decision: string | null; engagement_id: UUID | null;
+  created_by: string; enabled: boolean; created_at: string;
+}
+export interface Finding {
+  id: UUID; task_id: UUID; node_id: UUID | null; title: string;
+  severity: string; poc: unknown; evidence_id: UUID | null; status: string;
+  technique_ids: string[]; incident_notes: string; detected: string; assigned_to: string;
+  created_at: string; updated_at: string;
+}
+export interface FindingDetail extends Finding { evidence?: Evidence }
+export interface Evidence {
+  id: UUID; task_id: UUID | null; request: unknown; response: unknown;
+  method: string; url: string; status_code: number | null; sha256: string;
+  size_bytes: number; source: string; captured_at: string;
+}
+export interface ProcessingNode {
+  id: UUID; task_id: UUID; type: string; content: unknown;
+  technique_ids: string[]; incident_notes: string; detected: string; created_at: string;
+}
+export interface ExplorationEdge {
+  from_node_id: UUID; to_node_id: UUID; kind: string; created_at: string;
+}
+export interface Anchor { node_id: UUID; asset_id: UUID; created_at: string }
+export interface Graph { nodes: ProcessingNode[]; edges: ExplorationEdge[]; anchors: Anchor[] }
+export interface LLMProfile {
+  id: UUID; name: string; format: string; base_url: string; model: string;
+  api_key_last4: string; has_api_key: boolean; extra_headers: Record<string, string>;
+  enabled: boolean; created_at: string; updated_at: string;
+}
+export interface TaskLLMProfile {
+  profile_id: UUID; name: string; format: string; base_url: string;
+  model: string; enabled: boolean;
+}
+export interface TaskLLMConfig {
+  task_id: UUID; planner: TaskLLMProfile | null; worker: TaskLLMProfile | null;
+  reporter: TaskLLMProfile | null; worker_profiles: TaskLLMProfile[];
+  worker_rotation_enabled: boolean;
+}
+export interface FindingRetest {
+  id: UUID; finding_id: UUID; session_id: UUID | null;
+  verdict: string | null; evidence_id: UUID | null; notes: string;
+  status: string; created_at: string; finished_at: string | null;
+}
+export interface Replay {
+  id: UUID; task_id: UUID; evidence_id: UUID; finding_id: UUID | null;
+  session_id: UUID | null; tool_call_id: UUID | null; status: string;
+  result_evidence_id: UUID | null; error: string;
+  created_at: string; finished_at: string | null;
+}
+export interface CoverageAnchor {
+  asset_id: UUID; node_id: UUID; node_type: string; content: unknown;
+  task_id: UUID; task_goal: string;
+}
+export interface CoverageGraph {
+  assets: Asset[]; anchors: CoverageAnchor[]; findings: Finding[];
+}
+export interface LLMUsage {
+  id: UUID; task_id: UUID; session_id: UUID; tokens: number; turns: number;
+  created_at: string;
+}
+export interface UsageResponse {
+  task_id: UUID; items: LLMUsage[];
+  totals: { tokens: number; turns: number };
+  budget: {
+    tokens: number; turns: number; remaining_tokens: number | null;
+    remaining_turns: number | null; unlimited: boolean;
+  };
+}
+export interface LogEntry {
+  seq?: number; time: string; level: string; message: string;
+  attrs?: Record<string, unknown>;
+}
+export interface TaskMessage {
+  id: UUID; task_id: UUID; role: string; content: string; created_at: string;
+}
+export interface ListResponse<T> {
+  items: T[]; total: number; limit?: number; offset?: number;
+}
+export interface ScopeRules {
+  allowed_domains?: string[]; allowed_cidrs?: string[]; allowed_ports?: number[];
+  denied_domains?: string[]; denied_cidrs?: string[]; denied_ports?: number[];
+  allowed_schemes?: string[];
+  allowed_path_prefixes?: string[]; denied_path_prefixes?: string[];
+}
+
+export interface ToolDefinition {
+  id: UUID; name: string; slug: string; opencode_name: string;
+  category: string; tier: number; binary_or_mcp: string; invocation: unknown;
+  requires_network: boolean; default_enabled: boolean;
+  risk_tier: string; note: string; created_at: string; updated_at: string;
+}
+export interface EngagementTool extends ToolDefinition { enabled: boolean; }
+export interface MCPServerConfig {
+  id: UUID; name: string; transport: string; connection: unknown; enabled: boolean;
+  allowed_agent_roles: string[]; risk_tier: string; note: string;
+  created_at: string; updated_at: string;
+}
+export interface ScopePreviewAsset {
+  id: UUID; type: string; value: string; in_scope: boolean; reason: string;
+}
+export interface ScopePreview {
+  engagement_id: UUID; included: number; excluded: number; empty: boolean;
+  assets_total: number; assets_in: number; assets_out: number;
+  assets: ScopePreviewAsset[];
+}
+
+export interface ProfileHealth {
+  id: UUID; name: string; format: string; model: string; enabled: boolean;
+  last_success_at: string | null; last_error_at: string | null;
+  last_error: string; recent_calls: number; recent_fails: number; error_rate: number;
+}
+export interface TaskHealth {
+  id: UUID; goal: string; status: string; error: string;
+  tokens_used: number; budget_tokens: number; turns_used: number; budget_turns: number;
+  burn_tokens_per_min: number; burn_turns_per_hour: number;
+  active_sessions: number; pending_approvals: number; updated_at: string;
+}
+export interface OperatorHealth {
+  generated_at: string; db_ok: boolean; profiles: ProfileHealth[];
+  tasks: TaskHealth[]; active_sessions: number; pending_approvals: number;
+  running_tasks: number; stalled_tasks: number;
+}
+
+export interface Campaign {
+  id: UUID; name: string; objective: string; status: string;
+  created_by: string; created_at: string; updated_at: string;
+}
+export interface CampaignDetail extends Campaign {
+  tasks: Task[]; findings: FindingDetail[]; nodes: ProcessingNode[];
+}
+export interface User {
+  id: UUID; username: string; role: string; enabled: boolean;
+  created_at: string; updated_at: string;
+}
+export interface AuditLog {
+  id: UUID; actor: string; role: string; method: string; path: string; status: number;
+  resource_type: string; resource_id: string; remote: string;
+  detail: unknown; created_at: string;
+}
+export interface AttackTechnique {
+  id: string; name: string; tactics: string[]; stage: string;
+}
+export interface AttackCatalog {
+  items: AttackTechnique[]; stages: string[]; total: number;
+}

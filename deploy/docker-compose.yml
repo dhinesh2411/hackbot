@@ -1,0 +1,46 @@
+name: hackbot
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hackbot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-hackbot}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hackbot} -d ${POSTGRES_DB:-hackbot}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  hackbot:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${HACKBOT_PORT:-8080}:8080"
+    env_file:
+      - ../.env
+    environment:
+      HACKBOT_ADDR: 0.0.0.0:8080
+      HACKBOT_DATABASE_URL: postgres://${POSTGRES_USER:-hackbot}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-hackbot}?sslmode=disable
+      # The opencode CLI is mounted from the host (see volumes); keep the local
+      # .env value (`opencode`) for the host binary, and override it in-container.
+      HACKBOT_OPENCODE_BIN: /usr/local/bin/opencode
+      HOME: /home/hackbot
+    volumes:
+      - ${HACKBOT_HOST_HOME:-/home/kali}/.opencode/bin/opencode:/usr/local/bin/opencode:ro
+      - ${HACKBOT_HOST_HOME:-/home/kali}/.local/share/opencode:/home/hackbot/.local/share/opencode
+      - ${HACKBOT_HOST_HOME:-/home/kali}/.local/state/opencode:/home/hackbot/.local/state/opencode
+      - ${HACKBOT_HOST_HOME:-/home/kali}/.config/opencode:/home/hackbot/.config/opencode
+      - ${HACKBOT_HOST_HOME:-/home/kali}/.cache/opencode:/home/hackbot/.cache/opencode
+
+volumes:
+  pgdata:
