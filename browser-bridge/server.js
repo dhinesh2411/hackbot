@@ -72,7 +72,7 @@ async function getSession(taskId, sessionId, scope) {
   const context = await browser.newContext({ ignoreHTTPSErrors: IGNORE_HTTPS });
   context._hackbotBrowser = browser;
   const page = await context.newPage();
-  s = { context, page, console: [], network: [], blocked: [], pending: new Set(),
+  s = { context, page, console: [], network: [], har: [], ws: [], blocked: [], pending: new Set(),
         taskId, sessionId, scope: scope || null };
   // Enforce scope on EVERY request the context makes: initial navigations,
   // redirects, subresources, XHR/fetch, popups and in-page navigation. The
@@ -101,7 +101,9 @@ async function getSession(taskId, sessionId, scope) {
       response_headers: {}, response_body: "", at: new Date().toISOString(),
     };
     s.network.push(entry);
+    s.har.push({ ...entry, _har: { request: { method: req.method(), url: req.url(), headers: req.headers(), postData: (req.postData() || "").slice(0, MAX_BODY) }, response: null } });
     if (s.network.length > 300) s.network.splice(0, s.network.length - 300);
+    if (s.har.length > 500) s.har.splice(0, s.har.length - 500);
   });
   page.on("response", async (resp) => {
     try {
@@ -113,7 +115,16 @@ async function getSession(taskId, sessionId, scope) {
       const text = await resp.text().catch(() => "");
       entry.response_body = String(text).slice(0, MAX_BODY);
       entry.truncated = String(text).length > MAX_BODY;
+      const h = [...s.har].reverse().find(x => x._har && x._har.request.url === req.url() && x._har.request.method === req.method() && !x._har.response);
+      if (h) h._har.response = { status: resp.status(), headers: resp.headers(), content: { text: String(text).slice(0, MAX_BODY), size: Buffer.byteLength(text), mimeType: (resp.headers()["content-type"] || "") } };
     } catch {}
+  });
+  page.on("websocket", (ws) => {
+    const rec = { url: ws.url(), frames: [] };
+    s.ws.push(rec);
+    ws.on("framesent", (e) => { rec.frames.push({ direction: "sent", opcode: e.opcode, payload: String(e.payload).slice(0, 65536), at: new Date().toISOString() }); });
+    ws.on("framereceived", (e) => { rec.frames.push({ direction: "received", opcode: e.opcode, payload: String(e.payload).slice(0, 65536), at: new Date().toISOString() }); });
+    if (s.ws.length > 50) s.ws.splice(0, s.ws.length - 50);
   });
   page.on("requestfailed", (req) => {
     const entry = [...s.network].reverse().find(x => x.url === req.url() && x.method === req.method() && x.status === 0);
@@ -199,6 +210,54 @@ createServer(async (req, res) => {
         break;
       case "get_network_requests":
         out.network = s.network.slice(-200);
+        break;
+      case "login": {
+        const steps = Array.isArray(body.steps) ? body.steps : [];
+        if (!steps.length) throw new Error("login requires macro steps");
+        for (const step of steps) {
+          const a = String(step.action || "").toLowerCase();
+          if (a === "navigate") {
+            if (!/^https?:\/\//i.test(String(step.url || ""))) throw new Error("login navigate requires http(s) url");
+            await page.goto(String(step.url), { waitUntil: "domcontentloaded", timeout });
+          } else if (a === "fill") {
+            await page.locator(String(step.selector || "")).first().fill(String(step.value ?? ""), { timeout });
+          } else if (a === "click") {
+            await page.locator(String(step.selector || "")).first().click({ timeout });
+            await page.waitForLoadState("domcontentloaded", { timeout: Math.min(5000, timeout) }).catch(() => {});
+          } else if (a === "wait_for") {
+            await page.locator(String(step.selector || "")).first().waitFor({ state: "visible", timeout });
+          } else if (a === "totp") {
+            // A TOTP step may be supplied as a precomputed value by the operator
+            // (the UI macro stores a value); secret generation is intentionally
+            // not exposed in the browser bridge.
+            if (step.selector) await page.locator(String(step.selector)).first().fill(String(step.value ?? ""), { timeout });
+          } else {
+            throw new Error("unsupported login step " + a);
+          }
+        }
+        out.state = { cookies: await page.context().cookies(), storage: await page.context().storageState() };
+        out.url = page.url();
+        break;
+      }
+      case "use_session": {
+        const state = body.state || {};
+        if (Array.isArray(state.cookies) && state.cookies.length) await page.context().addCookies(state.cookies);
+        if (state.storage && Array.isArray(state.storage.origins)) {
+          for (const origin of state.storage.origins) {
+            if (!origin || !origin.origin) continue;
+            if (page.url().startsWith(origin.origin)) {
+              await page.evaluate((items) => {
+                for (const it of items || []) localStorage.setItem(it.name, it.value);
+              }, origin.localStorage || []).catch(() => {});
+            }
+          }
+        }
+        out.ok = true;
+        break;
+      }
+      case "get_har":
+        out.har = { log: { version: "1.2", creator: { name: "Hackbot", version: "2.0.1" }, entries: s.har } };
+        out.websockets = s.ws;
         break;
       case "close":
         await s.context.close();

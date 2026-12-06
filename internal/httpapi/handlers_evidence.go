@@ -10,13 +10,14 @@ import (
 )
 
 type evidenceCreateRequest struct {
-	TaskID     *uuid.UUID      `json:"task_id"`
-	Request    json.RawMessage `json:"request"`
-	Response   json.RawMessage `json:"response"`
-	Method     string          `json:"method"`
-	URL        string          `json:"url"`
-	StatusCode *int            `json:"status_code"`
-	Source     string          `json:"source"`
+	TaskID      *uuid.UUID      `json:"task_id"`
+	PrincipalID *uuid.UUID      `json:"principal_id"`
+	Request     json.RawMessage `json:"request"`
+	Response    json.RawMessage `json:"response"`
+	Method      string          `json:"method"`
+	URL         string          `json:"url"`
+	StatusCode  *int            `json:"status_code"`
+	Source      string          `json:"source"`
 }
 
 func (s *Server) createEvidence(w http.ResponseWriter, r *http.Request) {
@@ -44,13 +45,21 @@ func (s *Server) createEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.TaskID != nil {
-		if _, err := s.store.GetTask(r.Context(), *req.TaskID); err != nil {
+		task, err := s.store.GetTask(r.Context(), *req.TaskID)
+		if err != nil {
 			s.storeErr(w, err, "task")
 			return
 		}
+		if req.PrincipalID != nil {
+			p, err := s.store.GetPrincipal(r.Context(), *req.PrincipalID)
+			if err != nil || p.EngagementID != task.EngagementID {
+				writeValidation(w, "principal does not belong to the task engagement")
+				return
+			}
+		}
 	}
 	e, err := s.store.CreateEvidence(r.Context(), store.CreateEvidenceParams{
-		TaskID: req.TaskID, Request: req.Request, Response: req.Response, Method: req.Method,
+		TaskID: req.TaskID, PrincipalID: req.PrincipalID, Request: req.Request, Response: req.Response, Method: req.Method,
 		URL: req.URL, StatusCode: req.StatusCode, Source: req.Source,
 	})
 	if err != nil {

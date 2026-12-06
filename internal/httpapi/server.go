@@ -24,7 +24,7 @@ import (
 // Version is overridable at build time:
 //
 //	go build -ldflags "-X github.com/dhinesh2411/hackbot/internal/httpapi.Version=1.2.3"
-var Version = "2.0.1"
+var Version = "2.1.0"
 
 // TaskRunner is implemented by the orchestrator.
 type TaskRunner interface {
@@ -162,6 +162,20 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/engagements/{id}", s.getEngagement)
 	mux.HandleFunc("PATCH /api/engagements/{id}", s.updateEngagement)
 	mux.HandleFunc("DELETE /api/engagements/{id}", s.deleteEngagement)
+	mux.HandleFunc("GET /api/engagements/{id}/endpoints", s.listEndpoints)
+	mux.HandleFunc("POST /api/engagements/{id}/endpoints/import", s.importEndpoints)
+	mux.HandleFunc("GET /api/engagements/{id}/coverage-matrix", s.coverageMatrix)
+	mux.HandleFunc("POST /api/endpoints/{id}/tests", s.createEndpointTest)
+	mux.HandleFunc("POST /api/findings/{id}/verify", s.verifyFinding)
+	mux.HandleFunc("GET /api/findings/{id}/contributions", s.findingContributions)
+	mux.HandleFunc("GET /api/engagements/{id}/principals", s.listPrincipals)
+	mux.HandleFunc("POST /api/engagements/{id}/principals", s.createPrincipal)
+	mux.HandleFunc("GET /api/principals/{id}", s.getPrincipal)
+	mux.HandleFunc("PATCH /api/principals/{id}", s.updatePrincipal)
+	mux.HandleFunc("DELETE /api/principals/{id}", s.deletePrincipal)
+	mux.HandleFunc("GET /api/principals/{id}/session", s.getPrincipalSession)
+	mux.HandleFunc("POST /api/principals/{id}/session", s.savePrincipalSession)
+	mux.HandleFunc("POST /api/principals/{id}/test-login", s.testPrincipalLogin)
 	mux.HandleFunc("GET /api/engagements/{id}/assets", s.listAssets)
 	mux.HandleFunc("GET /api/engagements/{id}/tools", s.listEngagementTools)
 	mux.HandleFunc("PUT /api/engagements/{id}/tools", s.setEngagementTools)
@@ -243,6 +257,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/evidence", s.listEvidence)
 	mux.HandleFunc("GET /api/evidence/{id}", s.getEvidence)
 	mux.HandleFunc("POST /api/evidence/{id}/replay", s.replayEvidence)
+	mux.HandleFunc("GET /api/evidence/{id}/principals", s.evidencePrincipals)
 	mux.HandleFunc("GET /api/replays/{id}", s.getReplay)
 
 	// llm profiles

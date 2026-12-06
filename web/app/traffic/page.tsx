@@ -30,7 +30,7 @@ export default function TrafficPage() {
 
   return (
     <div className="stack" style={{ gap: 18 }}>
-      <PageHeader title="Traffic" description={<>Captured HTTP evidence for <strong>{selected.name}</strong>. Replays go back through the same gate.</>}
+      <PageHeader title="Traffic" description={<>Captured HTTP evidence for <strong>{selected.name}</strong>. Replays go back through the same gate. <strong>Coverage boundary:</strong> shell and CLI-tool traffic is not captured here; see tool-call logs for those commands.</>}
         actions={<Button variant="ghost" onClick={() => setTick(t => t + 1)}>Refresh</Button>} />
       <Card>
         <div className="row">

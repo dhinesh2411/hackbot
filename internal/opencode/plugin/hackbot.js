@@ -35,6 +35,9 @@ const REGISTRY_TOOLS = (() => {
   } catch { return [] }
 })()
 let browserCurrentURL = ""
+let activePrincipalID = ""
+let activePrincipalHeaders = {}
+let activePrincipalCookies = ""
 
 function intEnv(name, def) {
   const n = Number.parseInt(process.env[name] || "", 10)
@@ -194,6 +197,8 @@ async function httpRequest(input, context) {
   const url = String(input.url || "")
   if (!/^https?:\/\//i.test(url)) throw new Error("http_request: url must be http(s)")
   const headers = normalizeHeaders(input.headers)
+  for (const [k, v] of Object.entries(activePrincipalHeaders || {})) if (!hasHeader(headers, k)) headers[k] = String(v)
+  if (activePrincipalCookies && !hasHeader(headers, "cookie")) headers["cookie"] = activePrincipalCookies
   let body = input.body
   if (body !== undefined && body !== null && typeof body !== "string") {
     body = JSON.stringify(body)
@@ -222,6 +227,7 @@ async function httpRequest(input, context) {
       url,
       status_code: res.status,
       source: "tool",
+      principal_id: activePrincipalID || null,
     })
     const out = {
       status: res.status,
@@ -517,6 +523,7 @@ async function bridgeCall(action, input) {
       scope: { api: API, token: TOKEN },
       url: input.url || "", selector: input.selector || "", value: input.value ?? "",
       text: input.text || "", full_page: !!input.full_page,
+      steps: input.steps || [], state: input.state || null,
       timeout_ms: Number(input.timeout_ms) || 30000,
     }),
   })
@@ -540,6 +547,7 @@ async function captureBrowserNetwork(network) {
         request: { method: n.method || "GET", url: n.url, headers: n.request_headers || {}, body: n.request_body || null },
         response: { status: n.status || 0, headers: n.response_headers || {}, body: n.response_body || "", truncated: !!n.truncated },
         method: n.method || "GET", url: n.url, status_code: n.status || 0, source: "browser",
+        principal_id: activePrincipalID || null,
       })
       out.push({ ...n, evidence_id: ev.id })
     } catch (e) {
@@ -551,7 +559,7 @@ async function captureBrowserNetwork(network) {
 
 async function browserTool(input, context) {
   const action = String(input.action || "").toLowerCase()
-  const allowed = new Set(["navigate", "screenshot", "get_dom_text", "click", "fill", "wait_for", "get_console_logs", "get_network_requests"])
+  const allowed = new Set(["navigate", "screenshot", "get_dom_text", "click", "fill", "wait_for", "get_console_logs", "get_network_requests", "get_har"])
   if (!allowed.has(action)) throw new Error("browser: unsupported action " + action)
   let targetURL = action === "navigate" ? String(input.url || "") : browserCurrentURL
   if (action === "navigate" && !/^https?:\/\//i.test(targetURL)) throw new Error("browser: navigate requires an http(s) url")
@@ -574,6 +582,51 @@ async function browserTool(input, context) {
     await finish(g.toolCallId, "failed", null, String(e && e.message ? e.message : e))
     throw e
   }
+}
+
+async function fetchPrincipal(principalID) {
+  const r = await apiFetch("/api/principals/" + encodeURIComponent(principalID))
+  if (r.res.status !== 200 || !r.body) throw new Error("principal load failed: " + r.text)
+  return r.body
+}
+
+async function hackbotLogin(input) {
+  const pid = String(input.principal_id || "").trim()
+  if (!pid) throw new Error("hackbot_login: principal_id is required")
+  const p = await fetchPrincipal(pid)
+  const steps = Array.isArray(p.login_macro) ? p.login_macro : []
+  if (!steps.length) throw new Error("hackbot_login: principal has no login macro")
+  const g = await gate("hackbot_login", { principal_id: pid })
+  try {
+    const out = await bridgeCall("login", { steps })
+    const state = out.state || { cookies: [], storage: { origins: [] } }
+    const saved = await apiFetch("/api/principals/" + encodeURIComponent(pid) + "/session", {
+      method: "POST", body: JSON.stringify({ state }),
+    })
+    if (saved.res.status !== 201) throw new Error("principal session save failed: " + saved.text)
+    activePrincipalID = pid
+    activePrincipalCookies = (state.cookies || []).map(c => c.name + "=" + c.value).join("; ")
+    activePrincipalHeaders = {}
+    await finish(g.toolCallId, "completed", { principal_id: pid, session: saved.body }, "", null)
+    return { content: JSON.stringify({ ok: true, principal_id: pid, session: saved.body }) }
+  } catch (e) {
+    await finish(g.toolCallId, "failed", null, String(e && e.message ? e.message : e))
+    throw e
+  }
+}
+
+async function hackbotAs(input) {
+  const pid = String(input.principal_id || "").trim()
+  if (!pid) throw new Error("hackbot_as: principal_id is required")
+  const r = await apiFetch("/api/principals/" + encodeURIComponent(pid) + "/session")
+  if (r.res.status !== 200 || !r.body) throw new Error("principal session unavailable: " + r.text)
+  const state = r.body.state || {}
+  await bridgeCall("use_session", { state })
+  activePrincipalID = pid
+  activePrincipalCookies = (state.cookies || []).map(c => c.name + "=" + c.value).join("; ")
+  const h = state.headers && typeof state.headers === "object" ? state.headers : {}
+  activePrincipalHeaders = normalizeHeaders(h)
+  return { content: JSON.stringify({ ok: true, principal_id: pid }) }
 }
 
 // ── plugin registration ─────────────────────────────────────────────────────
@@ -615,6 +668,21 @@ export default Plugin.define({
         options: { codemode: false },
         execute: runCommand,
       })
+
+      if (AGENT_ROLE === "worker" && BROWSER_URL) {
+        editor.add({
+          name: "hackbot_login",
+          description: "Run the stored login macro for a principal, capture cookies/storageState into Hackbot (encrypted) and make it active. Input: {principal_id}.",
+          input: { type: "object", properties: { principal_id: { type: "string" } }, required: ["principal_id"], additionalProperties: false },
+          options: { codemode: false }, execute: hackbotLogin,
+        })
+        editor.add({
+          name: "hackbot_as",
+          description: "Switch the active browser/HTTP identity to a stored principal for subsequent calls. Input: {principal_id}.",
+          input: { type: "object", properties: { principal_id: { type: "string" } }, required: ["principal_id"], additionalProperties: false },
+          options: { codemode: false }, execute: hackbotAs,
+        })
+      }
 
       editor.add({
         name: "hackbot_record_finding",
@@ -674,7 +742,7 @@ export default Plugin.define({
               input: {
                 type: "object",
                 properties: {
-                  action: { type: "string", enum: ["navigate", "screenshot", "get_dom_text", "click", "fill", "wait_for", "get_console_logs", "get_network_requests"] },
+                  action: { type: "string", enum: ["navigate", "screenshot", "get_dom_text", "click", "fill", "wait_for", "get_console_logs", "get_network_requests", "get_har"] },
                   url: { type: "string" },
                   selector: { type: "string" },
                   value: { type: "string" },

@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.1.0 — 2026-12-06
+
+Phase 8b release.
+
+- Principals and encrypted principal sessions; login/as worker tools; evidence
+  principal tagging.
+- Principal-targeted replay and inline response diff (status, length, body
+  hash, similarity), with traffic-screen shell/CLI capture boundary.
+- Endpoint inventory (httpx/nuclei JSON), endpoint tests and Coverage Matrix.
+- Fingerprinted finding dedupe with contributions; 2-of-2 verifier.
+- Verifier hardening: each attempt is a distinct fresh worker session and goes
+  through the normal scope/approval gate using the evidence principal; pending
+  approvals pause verification and do not count.
+- Phase 9 backlog opened in `docs/PHASE9_BACKLOG.md`.
+
 ## 2.0.1 — 2026-12-06
 
 Phase 8a security fix (shipped alone).

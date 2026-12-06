@@ -3,6 +3,8 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,7 +20,8 @@ import (
 )
 
 type replayCreateRequest struct {
-	FindingID *uuid.UUID `json:"finding_id"`
+	FindingID   *uuid.UUID `json:"finding_id"`
+	PrincipalID *uuid.UUID `json:"principal_id"`
 }
 
 // replayEvidence re-sends a stored request through the normal gate. It is a
@@ -74,12 +77,24 @@ func (s *Server) replayEvidence(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "replay_unavailable", "HACKBOT_API_URL is not configured", nil)
 		return
 	}
-	replay, err := s.store.CreateReplay(r.Context(), *taskID, id, findingID)
+	task, err := s.store.GetTask(r.Context(), *taskID)
+	if err != nil {
+		s.storeErr(w, err, "task")
+		return
+	}
+	if req.PrincipalID != nil {
+		p, err := s.store.GetPrincipal(r.Context(), *req.PrincipalID)
+		if err != nil || p.EngagementID != task.EngagementID {
+			writeValidation(w, "principal does not belong to the evidence engagement")
+			return
+		}
+	}
+	replay, err := s.store.CreateReplay(r.Context(), *taskID, id, findingID, req.PrincipalID)
 	if err != nil {
 		s.storeErr(w, err, "replay")
 		return
 	}
-	go s.runReplay(context.Background(), replay.ID, *taskID, sessionID, ev, findingID)
+	go s.runReplay(context.Background(), replay.ID, *taskID, sessionID, ev, findingID, req.PrincipalID)
 	writeJSON(w, http.StatusAccepted, map[string]any{"replay_id": replay.ID, "status": replay.Status})
 }
 
@@ -103,7 +118,7 @@ type storedHTTPRequest struct {
 	Body    json.RawMessage   `json:"body"`
 }
 
-func (s *Server) runReplay(ctx context.Context, replayID, taskID, sessionID uuid.UUID, ev *model.Evidence, findingID *uuid.UUID) {
+func (s *Server) runReplay(ctx context.Context, replayID, taskID, sessionID uuid.UUID, ev *model.Evidence, findingID, targetPrincipal *uuid.UUID) {
 	fail := func(msg string) {
 		_, _ = s.store.UpdateReplay(context.Background(), replayID, store.ReplayUpdate{Status: "failed", SessionID: &sessionID, Error: msg})
 		s.broker.Publish(Event{Type: "replay.updated", TaskID: &taskID, Data: map[string]any{"replay_id": replayID, "status": "failed", "error": msg}})
@@ -207,10 +222,44 @@ func (s *Server) runReplay(ctx context.Context, replayID, taskID, sessionID uuid
 	}
 	for k, v := range sr.Headers {
 		switch strings.ToLower(k) {
-		case "content-length", "host", "connection", "accept-encoding":
+		case "content-length", "host", "connection", "accept-encoding", "cookie":
 			continue
 		}
 		httpReq.Header.Set(k, v)
+	}
+	if targetPrincipal != nil {
+		_, enc, err := s.store.LatestPrincipalSession(ctx, *targetPrincipal)
+		if err != nil {
+			fail("target principal has no captured session: " + err.Error())
+			return
+		}
+		stateRaw, err := s.cipher.Decrypt(enc)
+		if err != nil {
+			fail("decrypt target principal session: " + err.Error())
+			return
+		}
+		var state struct {
+			Cookies []struct{ Name, Value string } `json:"cookies"`
+			Headers map[string]string              `json:"headers"`
+		}
+		if err := json.Unmarshal([]byte(stateRaw), &state); err != nil {
+			fail("parse target principal session: " + err.Error())
+			return
+		}
+		var cookies []string
+		for _, c := range state.Cookies {
+			if c.Name != "" {
+				cookies = append(cookies, c.Name+"="+c.Value)
+			}
+		}
+		if len(cookies) > 0 {
+			httpReq.Header.Set("Cookie", strings.Join(cookies, "; "))
+		}
+		for k, v := range state.Headers {
+			if k != "" && !strings.EqualFold(k, "host") {
+				httpReq.Header.Set(k, v)
+			}
+		}
 	}
 	client := &http.Client{
 		Timeout: 30 * time.Second,
@@ -238,21 +287,23 @@ func (s *Server) runReplay(ctx context.Context, replayID, taskID, sessionID uuid
 	})
 	statusCode := resp.StatusCode
 	newEv, err := s.store.CreateEvidence(ctx, store.CreateEvidenceParams{
-		TaskID: &taskID, Request: reqPayload, Response: respPayload,
+		TaskID: &taskID, PrincipalID: targetPrincipal, Request: reqPayload, Response: respPayload,
 		Method: sr.Method, URL: sr.URL, StatusCode: &statusCode, Source: "tool",
 	})
 	if err != nil {
 		fail("store replay evidence: " + err.Error())
 		return
 	}
+	diff := replayDiff(ev, resp.StatusCode, len(raw), raw)
 	out, _ := json.Marshal(map[string]any{
 		"status": resp.StatusCode, "headers": respHeaders, "bytes": len(raw),
-		"evidence_id": newEv.ID, "latency_ms": time.Since(start).Milliseconds(),
+		"evidence_id": newEv.ID, "latency_ms": time.Since(start).Milliseconds(), "diff": diff,
 	})
 	_, _ = s.store.CompleteToolCall(ctx, toolCallID, "completed", out, "", &newEv.ID)
+	diffRaw, _ := json.Marshal(diff)
 	rp, err := s.store.UpdateReplay(context.Background(), replayID, store.ReplayUpdate{
 		Status: "completed", SessionID: &sessionID, ToolCallID: &toolCallID,
-		ResultEvidenceID: &newEv.ID,
+		ResultEvidenceID: &newEv.ID, Diff: diffRaw,
 	})
 	if err == nil {
 		s.broker.Publish(Event{Type: "replay.updated", TaskID: &taskID, Data: rp})
@@ -330,4 +381,74 @@ func errString(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+type replayDiffResult struct {
+	OriginalStatus int     `json:"original_status"`
+	ReplayStatus   int     `json:"replay_status"`
+	StatusMatch    bool    `json:"status_match"`
+	OriginalBytes  int     `json:"original_bytes"`
+	ReplayBytes    int     `json:"replay_bytes"`
+	LengthDelta    int     `json:"length_delta"`
+	OriginalSHA256 string  `json:"original_sha256"`
+	ReplaySHA256   string  `json:"replay_sha256"`
+	BodyHashMatch  bool    `json:"body_hash_match"`
+	Similarity     float64 `json:"body_similarity"`
+}
+
+func replayDiff(ev *model.Evidence, status, size int, body []byte) replayDiffResult {
+	var resp struct {
+		Status int    `json:"status"`
+		Body   string `json:"body"`
+	}
+	_ = json.Unmarshal(ev.Response, &resp)
+	origBody := []byte(resp.Body)
+	origStatus := 0
+	if ev.StatusCode != nil {
+		origStatus = *ev.StatusCode
+	} else {
+		origStatus = resp.Status
+	}
+	origHash := ev.SHA256
+	if origHash == "" {
+		h := sha256.Sum256(append(origBody, []byte{0}...))
+		origHash = hex.EncodeToString(h[:])
+	}
+	newHash := sha256.Sum256(body)
+	nh := hex.EncodeToString(newHash[:])
+	return replayDiffResult{OriginalStatus: origStatus, ReplayStatus: status, StatusMatch: origStatus == status,
+		OriginalBytes: len(origBody), ReplayBytes: size, LengthDelta: size - len(origBody),
+		OriginalSHA256: origHash, ReplaySHA256: nh, BodyHashMatch: origHash == nh,
+		Similarity: bodySimilarity(origBody, body)}
+}
+
+func bodySimilarity(a, b []byte) float64 {
+	if len(a) == 0 && len(b) == 0 {
+		return 1
+	}
+	if len(a) == 0 || len(b) == 0 {
+		return 0
+	}
+	// Rough line/shingle Jaccard; intentionally cheap.
+	sa := strings.Fields(string(a))
+	sb := strings.Fields(string(b))
+	if len(sa) == 0 || len(sb) == 0 {
+		return 0
+	}
+	m := map[string]bool{}
+	for _, x := range sa {
+		m[x] = true
+	}
+	inter := 0
+	for _, x := range sb {
+		if m[x] {
+			inter++
+			delete(m, x)
+		}
+	}
+	union := len(sa) + len(sb) - inter
+	if union == 0 {
+		return 0
+	}
+	return float64(inter) / float64(union)
 }

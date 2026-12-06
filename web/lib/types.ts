@@ -114,7 +114,10 @@ export interface FindingRetest {
 export interface Replay {
   id: UUID; task_id: UUID; evidence_id: UUID; finding_id: UUID | null;
   session_id: UUID | null; tool_call_id: UUID | null; status: string;
-  result_evidence_id: UUID | null; error: string;
+  result_evidence_id: UUID | null;
+  target_principal_id?: UUID | null;
+  diff?: { original_status?: number; replay_status?: number; status_match?: boolean; original_bytes?: number; replay_bytes?: number; length_delta?: number; body_hash_match?: boolean; body_similarity?: number } | null;
+  error: string;
   created_at: string; finished_at: string | null;
 }
 export interface CoverageAnchor {
@@ -213,3 +216,11 @@ export interface AttackTechnique {
 export interface AttackCatalog {
   items: AttackTechnique[]; stages: string[]; total: number;
 }
+
+export interface Principal {
+  id: UUID; engagement_id: UUID; name: string; role_label: string;
+  auth_method: string; login_macro: Array<Record<string, unknown>>; created_at: string;
+}
+
+export interface Endpoint { id: UUID; engagement_id: UUID; method: string; path: string; params: unknown; auth_required: boolean; detected_tech: string; source: string; first_seen: string; last_seen: string }
+export interface EndpointTest { id: UUID; endpoint_id: UUID; vulnerability_class: string; principal_id: UUID | null; result: string; evidence_id: UUID | null; tested_at: string }

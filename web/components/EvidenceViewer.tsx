@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { api, errMessage, jsonInit } from "@/lib/api";
-import type { Evidence, Replay } from "@/lib/types";
+import type { Evidence, ListResponse, Principal, Replay } from "@/lib/types";
 import { Button, ErrorBox, Loading, Pill, fmtTime } from "./ui";
 import { JsonBlock } from "./JsonBlock";
 
@@ -12,6 +12,8 @@ export default function EvidenceViewer({ evidenceId, onClose, sanitized = false,
   const [replay, setReplay] = useState<Replay | null>(null);
   const [replayError, setReplayError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [principals, setPrincipals] = useState<Principal[]>([]);
+  const [targetPrincipal, setTargetPrincipal] = useState("");
 
   useEffect(() => {
     let alive = true;
@@ -30,10 +32,15 @@ export default function EvidenceViewer({ evidenceId, onClose, sanitized = false,
     return () => clearInterval(t);
   }, [replay]);
 
+  useEffect(() => {
+    if (!canReplay || sanitized) return;
+    api<ListResponse<Principal>>(`/api/evidence/${evidenceId}/principals`).then(r => setPrincipals(r.items || [])).catch(() => {});
+  }, [evidenceId, canReplay, sanitized]);
   const startReplay = async () => {
     setBusy(true); setReplayError("");
     try {
-      const out = await api<{ replay_id: string; status: string }>(`/api/evidence/${evidenceId}/replay`, jsonInit("POST", {}));
+      const body = targetPrincipal ? { principal_id: targetPrincipal } : {};
+      const out = await api<{ replay_id: string; status: string }>(`/api/evidence/${evidenceId}/replay`, jsonInit("POST", body));
       setReplay({ id: out.replay_id, status: out.status } as Replay);
     } catch (e) { setReplayError(errMessage(e)); }
     finally { setBusy(false); }
@@ -58,8 +65,9 @@ export default function EvidenceViewer({ evidenceId, onClose, sanitized = false,
         <div style={{ gridColumn: "1 / -1" }}><span>sha256</span><span className="mono small" style={{ overflowWrap: "anywhere" }}>{ev.sha256}</span></div>
       </div>
       {!sanitized && canReplay ? <div className="row">
+        <select value={targetPrincipal} onChange={e => setTargetPrincipal(e.target.value)}><option value="">same identity</option>{principals.map(p => <option key={p.id} value={p.id}>as {p.name}</option>)}</select>
         <Button onClick={startReplay} disabled={busy}>{busy ? "Starting replay…" : "Replay through gate"}</Button>
-        <span className="help">The replay re-sends this request through the same scope/approval gate. It may appear in Approvals.</span>
+        <span className="help">Replay as another principal to diff identity-dependent responses. The replay uses the same scope/approval gate.</span>
       </div> : sanitized ? <div className="notice">Sanitized evidence: raw request/response payloads and replay are hidden for this role.</div> : <div className="notice">Read-only evidence for this role.</div>}
       {replayError ? <ErrorBox message={replayError} /> : null}
       {replay ? (
@@ -67,6 +75,12 @@ export default function EvidenceViewer({ evidenceId, onClose, sanitized = false,
           Replay <span className="mono">{replay.id}</span>: <Pill tone={replay.status === "completed" ? "ok" : replay.status === "failed" || replay.status === "denied" ? "bad" : "warn"}>{replay.status}</Pill>
           {replay.status === "pending_approval" ? <> — waiting for a human in Approvals.</> : null}
           {replay.error ? <div className="error-box">{replay.error}</div> : null}
+          {replay.diff ? <div className="kv" style={{marginTop:8}}>
+            <div><span>status</span>{replay.diff.original_status} → {replay.diff.replay_status} {replay.diff.status_match ? <Pill tone="ok">match</Pill> : <Pill tone="warn">diff</Pill>}</div>
+            <div><span>bytes</span>{replay.diff.original_bytes} → {replay.diff.replay_bytes} ({replay.diff.length_delta ?? 0})</div>
+            <div><span>body hash</span>{replay.diff.body_hash_match ? <Pill tone="ok">match</Pill> : <Pill tone="warn">diff</Pill>}</div>
+            <div><span>similarity</span>{Math.round((replay.diff.body_similarity || 0) * 100)}%</div>
+          </div> : null}
           {replay.result_evidence_id ? <div style={{ marginTop: 8 }}><Button variant="ghost" className="btn-sm" onClick={() => { window.location.href = `/traffic?evidence=${replay.result_evidence_id}`; }}>Open replay evidence</Button></div> : null}
         </div>
       ) : null}

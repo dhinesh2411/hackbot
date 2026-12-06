@@ -17,27 +17,28 @@ var (
 	Severities      = []string{"info", "low", "medium", "high", "critical"}
 	FindingStatuses = []string{"unverified", "verified", "fixed", "wont_fix",
 		"open", "assigned", "patched", "retest_requested", "verified_fixed", "reopened"}
-	TaskStatuses     = []string{"queued", "planning", "running", "paused", "awaiting_approval", "completed", "failed", "cancelled", "stalled"}
-	AgentRoles       = []string{"planner", "worker", "reporter"}
-	UserRoles        = []string{"offense", "dfir", "blue", "patch", "admin"}
-	CampaignStatuses = []string{"active", "objective_reached", "closed"}
-	DetectedStates   = []string{"yes", "no", "unknown"}
-	SessionStatuses  = []string{"starting", "running", "completed", "failed", "cancelled"}
-	ToolStatuses     = []string{"pending_approval", "approved", "denied", "running", "completed", "failed", "scope_blocked"}
-	Decisions        = []string{"pending", "approved", "denied", "expired"}
-	DecidedBys       = []string{"human", "rule", "system"}
-	ProfileFormats   = []string{"anthropic", "openai", "openai-compatible", "native"}
-	RuleMatchTypes   = []string{"string", "regex", "argv_prefix"}
-	RuleEffects      = []string{"auto_approve", "require_approval", "deny"}
-	MessageRoles     = []string{"human", "agent", "system"}
-	ToolCategories   = []string{"recon", "web_probe", "fuzzing", "vuln_scan", "injection", "js_analysis", "tls", "misc"}
-	RiskTiers        = []string{"safe", "needs_approval", "destructive"}
-	ToolKinds        = []string{"local_binary", "mcp_server"}
-	ApprovalModes    = []string{"manual", "auto"}
-	MCPTransports    = []string{"stdio", "http", "sse"}
-	MCPAgentRoles    = []string{"planner", "worker", "reporter"}
-	SkillSources     = []string{"builtin", "imported", "ai-generated"}
-	AgentBaseRoles   = []string{"planner", "worker", "reporter"}
+	TaskStatuses         = []string{"queued", "planning", "running", "paused", "awaiting_approval", "completed", "failed", "cancelled", "stalled"}
+	AgentRoles           = []string{"planner", "worker", "reporter"}
+	UserRoles            = []string{"offense", "dfir", "blue", "patch", "admin"}
+	CampaignStatuses     = []string{"active", "objective_reached", "closed"}
+	DetectedStates       = []string{"yes", "no", "unknown"}
+	SessionStatuses      = []string{"starting", "running", "completed", "failed", "cancelled"}
+	ToolStatuses         = []string{"pending_approval", "approved", "denied", "running", "completed", "failed", "scope_blocked"}
+	Decisions            = []string{"pending", "approved", "denied", "expired"}
+	DecidedBys           = []string{"human", "rule", "system"}
+	ProfileFormats       = []string{"anthropic", "openai", "openai-compatible", "native"}
+	RuleMatchTypes       = []string{"string", "regex", "argv_prefix"}
+	RuleEffects          = []string{"auto_approve", "require_approval", "deny"}
+	MessageRoles         = []string{"human", "agent", "system"}
+	ToolCategories       = []string{"recon", "web_probe", "fuzzing", "vuln_scan", "injection", "js_analysis", "tls", "misc"}
+	RiskTiers            = []string{"safe", "needs_approval", "destructive"}
+	ToolKinds            = []string{"local_binary", "mcp_server"}
+	ApprovalModes        = []string{"manual", "auto"}
+	MCPTransports        = []string{"stdio", "http", "sse"}
+	MCPAgentRoles        = []string{"planner", "worker", "reporter"}
+	SkillSources         = []string{"builtin", "imported", "ai-generated"}
+	AgentBaseRoles       = []string{"planner", "worker", "reporter"}
+	PrincipalAuthMethods = []string{"form", "basic", "bearer", "cookie"}
 )
 
 // Contains reports whether v is one of allowed.
@@ -127,6 +128,26 @@ type TaskDetail struct {
 	CoveragePercent  float64              `json:"coverage_percent"`
 }
 
+// Principal is an engagement-scoped identity used for authenticated testing.
+type Principal struct {
+	ID           uuid.UUID       `json:"id"`
+	EngagementID uuid.UUID       `json:"engagement_id"`
+	Name         string          `json:"name"`
+	RoleLabel    string          `json:"role_label"`
+	AuthMethod   string          `json:"auth_method"`
+	LoginMacro   json.RawMessage `json:"login_macro"`
+	CreatedAt    time.Time       `json:"created_at"`
+}
+
+// PrincipalSession is encrypted at rest; the decrypted state is only returned
+// through the service/API layer, never stored in plaintext.
+type PrincipalSession struct {
+	ID          uuid.UUID  `json:"id"`
+	PrincipalID uuid.UUID  `json:"principal_id"`
+	CapturedAt  time.Time  `json:"captured_at"`
+	ExpiresAt   *time.Time `json:"expires_at"`
+}
+
 // Skill is a reusable instruction bundle. Files are optional supporting files.
 type Skill struct {
 	ID          uuid.UUID       `json:"id"`
@@ -195,17 +216,18 @@ type Graph struct {
 }
 
 type Evidence struct {
-	ID         uuid.UUID       `json:"id"`
-	TaskID     *uuid.UUID      `json:"task_id"`
-	Request    json.RawMessage `json:"request"`
-	Response   json.RawMessage `json:"response"`
-	Method     string          `json:"method"`
-	URL        string          `json:"url"`
-	StatusCode *int            `json:"status_code"`
-	SHA256     string          `json:"sha256"`
-	SizeBytes  int64           `json:"size_bytes"`
-	Source     string          `json:"source"`
-	CapturedAt time.Time       `json:"captured_at"`
+	ID          uuid.UUID       `json:"id"`
+	TaskID      *uuid.UUID      `json:"task_id"`
+	PrincipalID *uuid.UUID      `json:"principal_id"`
+	Request     json.RawMessage `json:"request"`
+	Response    json.RawMessage `json:"response"`
+	Method      string          `json:"method"`
+	URL         string          `json:"url"`
+	StatusCode  *int            `json:"status_code"`
+	SHA256      string          `json:"sha256"`
+	SizeBytes   int64           `json:"size_bytes"`
+	Source      string          `json:"source"`
+	CapturedAt  time.Time       `json:"captured_at"`
 }
 
 type Finding struct {
@@ -377,17 +399,19 @@ type FindingRetest struct {
 
 // Replay is a stored-evidence replay through the normal gate.
 type Replay struct {
-	ID               uuid.UUID  `json:"id"`
-	TaskID           uuid.UUID  `json:"task_id"`
-	EvidenceID       uuid.UUID  `json:"evidence_id"`
-	FindingID        *uuid.UUID `json:"finding_id"`
-	SessionID        *uuid.UUID `json:"session_id"`
-	ToolCallID       *uuid.UUID `json:"tool_call_id"`
-	Status           string     `json:"status"`
-	ResultEvidenceID *uuid.UUID `json:"result_evidence_id"`
-	Error            string     `json:"error"`
-	CreatedAt        time.Time  `json:"created_at"`
-	FinishedAt       *time.Time `json:"finished_at"`
+	ID                uuid.UUID       `json:"id"`
+	TargetPrincipalID *uuid.UUID      `json:"target_principal_id,omitempty"`
+	TaskID            uuid.UUID       `json:"task_id"`
+	EvidenceID        uuid.UUID       `json:"evidence_id"`
+	FindingID         *uuid.UUID      `json:"finding_id"`
+	SessionID         *uuid.UUID      `json:"session_id"`
+	ToolCallID        *uuid.UUID      `json:"tool_call_id"`
+	Status            string          `json:"status"`
+	ResultEvidenceID  *uuid.UUID      `json:"result_evidence_id"`
+	Diff              json.RawMessage `json:"diff,omitempty"`
+	Error             string          `json:"error"`
+	CreatedAt         time.Time       `json:"created_at"`
+	FinishedAt        *time.Time      `json:"finished_at"`
 }
 
 // CoverageAnchor is one graph node anchored to an asset.

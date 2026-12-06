@@ -12,17 +12,24 @@ import (
 )
 
 type findingCreateRequest struct {
-	TaskID        uuid.UUID       `json:"task_id"`
-	NodeID        *uuid.UUID      `json:"node_id"`
-	Title         string          `json:"title"`
-	Severity      string          `json:"severity"`
-	PoC           json.RawMessage `json:"poc"`
-	EvidenceID    *uuid.UUID      `json:"evidence_id"`
-	Status        string          `json:"status"`
-	TechniqueIDs  json.RawMessage `json:"technique_ids"`
-	IncidentNotes string          `json:"incident_notes"`
-	Detected      string          `json:"detected"`
-	AssignedTo    string          `json:"assigned_to"`
+	TaskID             uuid.UUID       `json:"task_id"`
+	Endpoint           string          `json:"endpoint"`
+	Method             string          `json:"method"`
+	Path               string          `json:"path"`
+	Param              string          `json:"param"`
+	VulnerabilityClass string          `json:"vulnerability_class"`
+	ToolCallID         *uuid.UUID      `json:"tool_call_id"`
+	SessionID          *uuid.UUID      `json:"session_id"`
+	NodeID             *uuid.UUID      `json:"node_id"`
+	Title              string          `json:"title"`
+	Severity           string          `json:"severity"`
+	PoC                json.RawMessage `json:"poc"`
+	EvidenceID         *uuid.UUID      `json:"evidence_id"`
+	Status             string          `json:"status"`
+	TechniqueIDs       json.RawMessage `json:"technique_ids"`
+	IncidentNotes      string          `json:"incident_notes"`
+	Detected           string          `json:"detected"`
+	AssignedTo         string          `json:"assigned_to"`
 }
 
 type findingUpdateRequest struct {
@@ -86,6 +93,15 @@ func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
 		s.storeErr(w, err, "task")
 		return
 	}
+	fingerprint := ""
+	if req.Endpoint != "" && req.Path != "" && req.VulnerabilityClass != "" {
+		fingerprint = fingerprintFor(req.Endpoint, req.Method, req.Path, req.Param, req.VulnerabilityClass)
+		if existing, err := s.store.FindingsByFingerprint(r.Context(), fingerprint); err == nil && existing != nil {
+			_ = s.store.AddFindingContribution(r.Context(), existing.ID, req.ToolCallID, req.SessionID, "duplicate-tool")
+			writeJSON(w, http.StatusOK, existing)
+			return
+		}
+	}
 	f, err := s.store.CreateFinding(r.Context(), store.CreateFindingParams{
 		TaskID: req.TaskID, NodeID: req.NodeID, Title: req.Title, Severity: req.Severity,
 		PoC: req.PoC, EvidenceID: req.EvidenceID, Status: req.Status,
@@ -95,6 +111,12 @@ func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.storeErr(w, err, "finding")
 		return
+	}
+	if fingerprint != "" {
+		_ = s.store.SetFindingFingerprint(r.Context(), f.ID, fingerprint)
+	}
+	if fingerprint != "" {
+		_ = s.store.AddFindingContribution(r.Context(), f.ID, req.ToolCallID, req.SessionID, "tool")
 	}
 	s.notifyNewFinding(r.Context(), f)
 	writeJSON(w, http.StatusCreated, f)

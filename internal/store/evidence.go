@@ -14,13 +14,14 @@ import (
 
 // CreateEvidenceParams describes a captured request/response pair.
 type CreateEvidenceParams struct {
-	TaskID     *uuid.UUID
-	Request    json.RawMessage
-	Response   json.RawMessage
-	Method     string
-	URL        string
-	StatusCode *int
-	Source     string
+	TaskID      *uuid.UUID
+	PrincipalID *uuid.UUID
+	Request     json.RawMessage
+	Response    json.RawMessage
+	Method      string
+	URL         string
+	StatusCode  *int
+	Source      string
 }
 
 // CreateEvidence stores a raw HTTP exchange. The hash covers the *stored* jsonb
@@ -55,10 +56,10 @@ func (s *Store) createEvidenceOnce(ctx context.Context, p CreateEvidenceParams) 
 	var id uuid.UUID
 	var requestText, responseText string
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO evidence (task_id, request, response, method, url, status_code, source)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		INSERT INTO evidence (task_id, principal_id, request, response, method, url, status_code, source)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
 		RETURNING id, request::text, response::text`,
-		p.TaskID, []byte(p.Request), []byte(p.Response), p.Method, p.URL, p.StatusCode, p.Source).
+		p.TaskID, p.PrincipalID, []byte(p.Request), []byte(p.Response), p.Method, p.URL, p.StatusCode, p.Source).
 		Scan(&id, &requestText, &responseText); err != nil {
 		return nil, mapErr(err)
 	}
@@ -73,9 +74,9 @@ func (s *Store) createEvidenceOnce(ctx context.Context, p CreateEvidenceParams) 
 	var req, resp []byte
 	if err := tx.QueryRow(ctx, `
 		UPDATE evidence SET sha256 = $2, size_bytes = $3 WHERE id = $1
-		RETURNING id, task_id, request, response, method, url, status_code, sha256, size_bytes, source, captured_at`,
+		RETURNING id, task_id, principal_id, request, response, method, url, status_code, sha256, size_bytes, source, captured_at`,
 		id, sum, size).
-		Scan(&e.ID, &e.TaskID, &req, &resp, &e.Method, &e.URL, &e.StatusCode, &e.SHA256, &e.SizeBytes, &e.Source, &e.CapturedAt); err != nil {
+		Scan(&e.ID, &e.TaskID, &e.PrincipalID, &req, &resp, &e.Method, &e.URL, &e.StatusCode, &e.SHA256, &e.SizeBytes, &e.Source, &e.CapturedAt); err != nil {
 		return nil, mapErr(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -91,9 +92,9 @@ func (s *Store) GetEvidence(ctx context.Context, id uuid.UUID) (*model.Evidence,
 	var e model.Evidence
 	var req, resp []byte
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, task_id, request, response, method, url, status_code, sha256, size_bytes, source, captured_at
+		SELECT id, task_id, principal_id, request, response, method, url, status_code, sha256, size_bytes, source, captured_at
 		FROM evidence WHERE id = $1`, id).
-		Scan(&e.ID, &e.TaskID, &req, &resp, &e.Method, &e.URL, &e.StatusCode, &e.SHA256, &e.SizeBytes, &e.Source, &e.CapturedAt)
+		Scan(&e.ID, &e.TaskID, &e.PrincipalID, &req, &resp, &e.Method, &e.URL, &e.StatusCode, &e.SHA256, &e.SizeBytes, &e.Source, &e.CapturedAt)
 	if err != nil {
 		return nil, mapErr(err)
 	}

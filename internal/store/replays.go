@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/google/uuid"
 
@@ -9,23 +10,23 @@ import (
 )
 
 const replayColumns = `id, task_id, evidence_id, finding_id, session_id, tool_call_id, status,
-	result_evidence_id, error, created_at, finished_at`
+	result_evidence_id, target_principal_id, diff, error, created_at, finished_at`
 
 func scanReplay(row Scanner) (model.Replay, error) {
 	var r model.Replay
 	if err := row.Scan(&r.ID, &r.TaskID, &r.EvidenceID, &r.FindingID, &r.SessionID, &r.ToolCallID,
-		&r.Status, &r.ResultEvidenceID, &r.Error, &r.CreatedAt, &r.FinishedAt); err != nil {
+		&r.Status, &r.ResultEvidenceID, &r.TargetPrincipalID, &r.Diff, &r.Error, &r.CreatedAt, &r.FinishedAt); err != nil {
 		return r, mapErr(err)
 	}
 	return r, nil
 }
 
 // CreateReplay starts a replay record.
-func (s *Store) CreateReplay(ctx context.Context, taskID, evidenceID uuid.UUID, findingID *uuid.UUID) (*model.Replay, error) {
+func (s *Store) CreateReplay(ctx context.Context, taskID, evidenceID uuid.UUID, findingID *uuid.UUID, targetPrincipal *uuid.UUID) (*model.Replay, error) {
 	row := s.pool.QueryRow(ctx, `
-		INSERT INTO replays (task_id, evidence_id, finding_id, status)
-		VALUES ($1,$2,$3,'running')
-		RETURNING `+replayColumns, taskID, evidenceID, findingID)
+		INSERT INTO replays (task_id, evidence_id, finding_id, status, target_principal_id)
+		VALUES ($1,$2,$3,'running',$4)
+		RETURNING `+replayColumns, taskID, evidenceID, findingID, targetPrincipal)
 	r, err := scanReplay(row)
 	if err != nil {
 		return nil, err
@@ -39,6 +40,7 @@ type ReplayUpdate struct {
 	SessionID        *uuid.UUID
 	ToolCallID       *uuid.UUID
 	ResultEvidenceID *uuid.UUID
+	Diff             json.RawMessage
 	Error            string
 }
 
@@ -50,10 +52,11 @@ func (s *Store) UpdateReplay(ctx context.Context, id uuid.UUID, u ReplayUpdate) 
 			session_id=COALESCE($3,session_id),
 			tool_call_id=COALESCE($4,tool_call_id),
 			result_evidence_id=COALESCE($5,result_evidence_id),
-			error=$6,
+			diff=COALESCE($6,diff),
+			error=$7,
 			finished_at=CASE WHEN $2 IN ('completed','denied','failed') THEN now() ELSE finished_at END
 		WHERE id=$1
-		RETURNING `+replayColumns, id, u.Status, u.SessionID, u.ToolCallID, u.ResultEvidenceID, u.Error)
+		RETURNING `+replayColumns, id, u.Status, u.SessionID, u.ToolCallID, u.ResultEvidenceID, []byte(u.Diff), u.Error)
 	r, err := scanReplay(row)
 	if err != nil {
 		return nil, err

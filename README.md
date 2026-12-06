@@ -5,7 +5,7 @@ internal security competitions and engagements. Hackbot owns scope enforcement,
 approvals, evidence and the exploration graph; it delegates every LLM call to
 [opencode](https://opencode.ai) sessions (planner / worker / reporter).
 
-> **Release 2.0.1 — phase 8a security fix.** The phase-6 platform gains UI-stability fixes, task chat/steering, read/draft AI helper, skills/custom agents, exact session debug, coverage-based completion and adaptive budget controls.
+> **Release 2.1.0 — Phase 8b principals, traffic diff, endpoint matrix and verifier hardening.** The phase-6 platform gains UI-stability fixes, task chat/steering, read/draft AI helper, skills/custom agents, exact session debug, coverage-based completion and adaptive budget controls.
 >
 > Phase 6: the phase-5 team/RBAC platform gains a real tool registry
 > and per-engagement toolset, structured bulk-paste scope UX with URL path

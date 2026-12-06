@@ -21,6 +21,8 @@ const NAV = [
   { href: "/llm-profiles", label: "LLM Profiles", roles: ["admin", "offense", "dfir"] },
   { href: "/toolset", label: "Toolset", roles: ["admin", "offense", "dfir"] },
   { href: "/skills", label: "Skills", roles: ["admin", "offense", "dfir"] },
+  { href: "/principals", label: "Principals", roles: ["admin", "offense", "dfir"] },
+  { href: "/coverage-matrix", label: "Coverage Matrix", roles: ["admin", "offense", "dfir"] },
   { href: "/mcp-servers", label: "MCP Servers", roles: ["admin", "offense", "dfir"] },
   { href: "/logs", label: "Logs", roles: ["admin", "offense", "dfir"] },
   { href: "/health", label: "Health", roles: ["admin", "offense", "dfir"] },
