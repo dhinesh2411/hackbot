@@ -514,6 +514,7 @@ async function bridgeCall(action, input) {
     method: "POST", headers,
     body: JSON.stringify({
       task_id: TASK_ID, session_id: SESSION_ID, action,
+      scope: { api: API, token: TOKEN },
       url: input.url || "", selector: input.selector || "", value: input.value ?? "",
       text: input.text || "", full_page: !!input.full_page,
       timeout_ms: Number(input.timeout_ms) || 30000,

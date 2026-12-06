@@ -307,3 +307,12 @@ node --check internal/opencode/plugin/hackbot.js
   growth. The run loop is budget/coverage driven; round count is a safety cap.
 - Do not place the primary working tree in `/tmp`; preserve a backup because
   environment restarts can wipe it.
+
+## Phase 8a (scope-gate hardening)
+
+- Browser scope must be enforced at the Playwright context route for EVERY
+  HTTP(S) request, not only the action gate; the scope callback creates
+  audit rows and the bridge fails closed / rechecks page.url after actions.
+- `hackbot_run_command` opaque commands (zero targets, interpreter/script,
+  shell meta, direct script file) must never auto-approve, including in
+  full-auto. This is option (b); do not claim OS-level containment.

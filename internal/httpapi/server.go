@@ -24,7 +24,7 @@ import (
 // Version is overridable at build time:
 //
 //	go build -ldflags "-X github.com/dhinesh2411/hackbot/internal/httpapi.Version=1.2.3"
-var Version = "2.0.0"
+var Version = "2.0.1"
 
 // TaskRunner is implemented by the orchestrator.
 type TaskRunner interface {
@@ -190,6 +190,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/sessions", s.createSession)
 	mux.HandleFunc("GET /api/tasks/{id}/tool-calls", s.listToolCalls)
 	mux.HandleFunc("POST /api/tasks/{id}/tool-calls", s.gateToolCall)
+	mux.HandleFunc("POST /api/tasks/{id}/browser-scope", s.browserScopeCheck)
 	mux.HandleFunc("GET /api/tasks/{id}/approvals", s.listTaskApprovals)
 	mux.HandleFunc("GET /api/tasks/{id}/skills", s.taskSkills)
 	mux.HandleFunc("PUT /api/tasks/{id}/skills", s.taskSkills)

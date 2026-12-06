@@ -177,6 +177,13 @@ func (s *Server) auditWrites(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// The browser bridge calls this for every subresource; a normal audit
+		// row would flood the audit table. Blocked requests get their own
+		// tool_call/approval row and SSE event in browserScopeCheck instead.
+		if strings.HasSuffix(r.URL.Path, "/browser-scope") {
+			next.ServeHTTP(w, r)
+			return
+		}
 		rw := &respWriter{ResponseWriter: w}
 		next.ServeHTTP(rw, r)
 		if rw.status == 0 {

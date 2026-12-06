@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.0.1 — 2026-12-06
+
+Phase 8a security fix (shipped alone).
+
+- Browser network-level scope enforcement: the Playwright bridge calls the
+  scope API for every HTTP(S) request in the context (navigations, redirects,
+  subresources, XHR/fetch, clicks) and aborts out-of-scope requests. Blocked
+  requests create a `tool_call` + denied approval audit row and an SSE
+  `scope_violation`. A post-action `page.url()` recheck additionally fails the
+  action.
+- Opaque `hackbot_run_command` calls can no longer auto-approve in full-auto:
+  zero extracted targets, interpreter/script invocations, shell metacharacters
+  and direct script files now require human approval. Parsed simple commands
+  with an in-scope target retain the existing full-auto behavior.
+- Browser bridge fails closed if its scope callback is unavailable or returns
+  an error.
+
 ## 2.0.0 — 2026-12-06
 
 Phase 7 release.

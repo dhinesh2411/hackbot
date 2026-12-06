@@ -108,3 +108,14 @@ Operators should stop tasks before restarting the server.
 | New asset mid-task | Coverage denominator grows; inline note quantifies change | Add asset + task event; see note and raw counts |
 | Budget near ceiling | Task detail shows headroom; operator can raise mid-run | PATCH budget; verify new ceiling in detail |
 | Stale container env | Source `.env` can differ from a running container | Inspect `docker inspect` env; recreate app container |
+
+## Phase 8a scope-gate probes
+
+| Event | Behavior | Probe |
+|---|---|---|
+| Browser redirect to out-of-scope host | Route aborts; post-action URL check fails; audit row + SSE | Lab `/escape` → 18082; expect `ok=false`, `scope_blocked` row |
+| Click opens out-of-scope host | Context route aborts; action returns `ok=false` with blocked URL | Lab `/escape-click`; expect blocked row |
+| Browser scope callback down | Bridge aborts HTTP(S) requests (fail closed) | Stop API; browser action fails |
+| Full-auto opaque script | Forces human approval; no auto-approve | `python3 poc.py` on full-auto task → 202 pending |
+| Interpreter with in-scope-looking arg | Still opaque; human approval | `python3 poc.py http://in-scope/` → 202 pending |
+| Parsed simple in-scope command | Existing full-auto/rule behavior | `curl http://in-scope/` → 200 auto |

@@ -876,3 +876,15 @@ ceiling and applies the default task budget when none is supplied.
 
 SSE remains the primary task live channel; the task detail only polls when the
 stream is disconnected.
+
+## Phase 8a — browser network scope callback
+
+`POST /api/tasks/{id}/browser-scope` is an internal callback used by the
+Playwright bridge for **every HTTP(S) request** in a browser context. Body:
+`{session_id,url,method,resource_type,action}`. It returns
+`{allowed,reason,target?}`. Allowed requests are not logged per-request (the
+bridge's network capture already records browser traffic). Denied requests
+create a `hackbot_browser_request` tool call with status `scope_blocked`, a
+denied `browser_scope_gate` approval row and an SSE `scope_violation` event.
+The bridge must abort the request on deny and fails closed if this callback is
+unavailable.

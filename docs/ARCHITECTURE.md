@@ -513,3 +513,15 @@ opencode session
 - The run loop is budget/coverage driven: default 4M tokens / 1,000 turns, hard
   20M / 5,000, planner 200 rounds as a stuck-loop backstop. Per-opencode session
   timeouts (2h/1h) remain process safety bounds, not task stop conditions.
+
+## Phase 8a — scope-gate hardening
+
+- Browser scope is enforced in two layers: the action gate at call time and a
+  Playwright `context.route` callback for every HTTP(S) request. The callback
+  can abort redirects, subresources, XHR/fetch and click-initiated navigation;
+  denied requests become audit rows + SSE violations. The bridge also re-checks
+  `page.url()` after navigate/click/fill and fails the action on a block.
+- `hackbot_run_command` has an opaque-command rule ahead of full-auto/risk/rule
+  auto-approval: no target, interpreter/script invocations, shell meta and
+  direct script files require human approval. This is option (b); OS-level
+  egress allowlisting (option a) remains a follow-up.

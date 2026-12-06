@@ -373,3 +373,15 @@ login task/evidence/scope denial, custom MCP UI/test and worker-only config.
 Windows Docker fallback: if the WSL Docker pipe is unavailable, use the Windows
 CLI (`/mnt/c/Program Files/Docker/Docker/resources/bin/docker.exe`). Preserve the
 working container mounts with `--volumes-from` when recreating for env changes.
+
+## 14. Phase 8a browser/shell guard
+
+- The Playwright bridge must receive `scope.api` and `scope.token` from the
+  plugin and call `/api/tasks/{id}/browser-scope` for every browser request.
+  If the bridge cannot reach the callback it fails closed (aborts).
+- Expect `hackbot_browser_request` rows with `scope_blocked` for redirects,
+  subresources and click escapes; they are also `scope_violation` SSE events.
+- Full-auto does **not** auto-approve opaque `hackbot_run_command` calls:
+  `python3 poc.py`, interpreter commands, shell metacharacters and script files
+  wait for a human. Parsed simple in-scope commands still follow the normal
+  full-auto path.

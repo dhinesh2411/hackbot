@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -157,6 +158,11 @@ func (s *Server) gateToolCall(w http.ResponseWriter, r *http.Request) {
 	// Phase 6: task-level full-auto mode (scope still enforced above) and
 	// registry risk tiers. Safe tools auto-approve by default; destructive
 	// tools require a human even if a broad auto-approve rule matched.
+	// Phase 8a: a run_command with no extractable target is opaque to the
+	// scope engine. Never let full-auto or a broad auto-approve rule turn
+	// that into silent egress; force human approval while network-level
+	// containment is not yet available.
+	opaqueRunCommand := isOpaqueRunCommand(req.ToolName, parsed)
 	riskTier := ""
 	if td, err := s.store.GetToolDefinitionByOpenCodeName(r.Context(), req.ToolName); err == nil {
 		riskTier = td.RiskTier
@@ -164,7 +170,10 @@ func (s *Server) gateToolCall(w http.ResponseWriter, r *http.Request) {
 		riskTier = risk
 	}
 	pendingReason := "no auto-approval rule matched; waiting for human decision"
-	if eval.Effect != approval.EffectDeny {
+	if eval.Effect != approval.EffectDeny && opaqueRunCommand {
+		eval = approval.Result{Matched: true, Effect: approval.EffectRequireApproval, RuleName: "scope:opaque_run_command"}
+		pendingReason = "run_command has no extractable network target; human approval required because scope cannot be verified"
+	} else if eval.Effect != approval.EffectDeny {
 		switch {
 		case task.ApprovalMode == "auto":
 			eval = approval.Result{Matched: true, Effect: approval.EffectAutoApprove, RuleName: "task:full_auto"}
@@ -312,3 +321,34 @@ func summarizeTargets(targets []scope.Target) string {
 }
 
 func strPtr(s string) *string { return &s }
+
+// isOpaqueRunCommand identifies a shell/script invocation whose network
+// destination cannot be recovered from argv. Full-auto and broad auto-approve
+// rules must never silently approve these; the gate forces human review.
+func isOpaqueRunCommand(toolName string, parsed toolcall.Parsed) bool {
+	if !strings.EqualFold(strings.TrimSpace(toolName), "hackbot_run_command") {
+		return false
+	}
+	cmd := strings.TrimSpace(parsed.Command)
+	if cmd == "" || len(parsed.Targets) == 0 {
+		return true
+	}
+	// Interpreters, shell metacharacters, pipes/redirections and substitutions
+	// hide the real argv from the extractor. Treat those as opaque.
+	if _, ok := toolcall.SimpleCommandTokens(cmd); !ok {
+		return true
+	}
+	// A direct script invocation (e.g. ./poc.sh https://in-scope/) can still
+	// contain arbitrary egress, even when one argv token looks in-scope.
+	for _, tok := range parsed.Tokens {
+		if strings.Contains(tok, "://") {
+			continue
+		}
+		switch filepath.Ext(strings.ToLower(filepath.Base(strings.Trim(tok, "'\"")))) {
+		case ".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts",
+			".php", ".rb", ".pl", ".ps1", ".lua":
+			return true
+		}
+	}
+	return false
+}

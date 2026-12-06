@@ -23,10 +23,47 @@ function auth(req) {
   if (!TOKEN) return true;
   return (req.headers.authorization || "") === "Bearer " + TOKEN;
 }
-async function getSession(taskId, sessionId) {
+async function browserScopeCheck(s, url, resourceType, method, action) {
+  if (!s.scope || !s.scope.api || !s.scope.token) {
+    return { allowed: false, reason: "scope callback is not configured (fail closed)" };
+  }
+  try {
+    const res = await fetch(s.scope.api.replace(/\/+$/, "") + "/api/tasks/" + encodeURIComponent(s.taskId) + "/browser-scope", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer " + s.scope.token },
+      body: JSON.stringify({
+        session_id: s.sessionId, url, method, resource_type: resourceType, action,
+      }),
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body) {
+      return { allowed: false, reason: "scope callback HTTP " + res.status };
+    }
+    return body;
+  } catch (e) {
+    return { allowed: false, reason: "scope callback failed: " + String(e && e.message ? e.message : e) };
+  }
+}
+
+async function enforcePageURL(s) {
+  const url = s.page.url();
+  if (!/^https?:\/\//i.test(url)) return;
+  const check = await browserScopeCheck(s, url, "document", "GET", "post_action_url_check");
+  if (!check.allowed) {
+    s.blocked.push({ url, at: new Date().toISOString(), reason: check.reason });
+    if (s.blocked.length > 300) s.blocked.splice(0, s.blocked.length - 300);
+    await s.page.goto("about:blank", { timeout: 2000 }).catch(() => {});
+    throw new Error("post-action scope blocked: " + (check.reason || "out of scope"));
+  }
+}
+
+async function getSession(taskId, sessionId, scope) {
   const key = taskId + ":" + sessionId;
   let s = sessions.get(key);
-  if (s && s.page && !s.page.isClosed()) return s;
+  if (s && s.page && !s.page.isClosed()) {
+    if (scope && scope.api) s.scope = scope;
+    return s;
+  }
   if (s) { try { await s.context.close(); } catch {} sessions.delete(key); }
   const browser = await chromium.launch({
     executablePath: CHROME, headless: HEADLESS,
@@ -35,7 +72,22 @@ async function getSession(taskId, sessionId) {
   const context = await browser.newContext({ ignoreHTTPSErrors: IGNORE_HTTPS });
   context._hackbotBrowser = browser;
   const page = await context.newPage();
-  s = { context, page, console: [], network: [], pending: new Set() };
+  s = { context, page, console: [], network: [], blocked: [], pending: new Set(),
+        taskId, sessionId, scope: scope || null };
+  // Enforce scope on EVERY request the context makes: initial navigations,
+  // redirects, subresources, XHR/fetch, popups and in-page navigation. The
+  // action-level gate is only the first line; this is the network-level one.
+  await context.route("**/*", async (route) => {
+    const request = route.request();
+    const url = request.url();
+    if (!/^https?:\/\//i.test(url)) return route.continue();
+    const check = await browserScopeCheck(s, url, request.resourceType(), request.method(), "request");
+    if (check.allowed) return route.continue();
+    s.blocked.push({ url, method: request.method(), resource_type: request.resourceType(),
+                     at: new Date().toISOString(), reason: check.reason });
+    if (s.blocked.length > 300) s.blocked.splice(0, s.blocked.length - 300);
+    await route.abort("blockedbyclient").catch(() => {});
+  });
   sessions.set(key, s);
   page.on("console", (m) => {
     s.console.push({ type: m.type(), text: m.text().slice(0, 4000), at: new Date().toISOString() });
@@ -95,8 +147,12 @@ createServer(async (req, res) => {
   const action = String(body.action || "").toLowerCase();
   if (!taskId || !sessionId) return json(res, 400, { ok: false, error: "task_id and session_id are required" });
   try {
-    const s = await getSession(taskId, sessionId);
+    const scope = body.scope && typeof body.scope === "object"
+      ? { api: String(body.scope.api || ""), token: String(body.scope.token || "") }
+      : null;
+    const s = await getSession(taskId, sessionId, scope);
     const page = s.page;
+    const blockedBefore = s.blocked.length;
     const timeout = Math.max(1000, Math.min(Number(body.timeout_ms) || 30000, 120000));
     page.setDefaultTimeout(timeout);
     let out = { ok: true, action, url: page.url() };
@@ -151,8 +207,21 @@ createServer(async (req, res) => {
       default:
         throw new Error("unsupported action " + action);
     }
+    // Belt-and-suspenders: after a navigation/click/fill, re-check the actual
+    // page URL (not just the URL the gate saw before the action).
+    if (["navigate", "click", "fill"].includes(action)) {
+      if (action === "click") {
+        await page.waitForLoadState("domcontentloaded", { timeout: Math.min(5000, timeout) }).catch(() => {});
+      }
+      await enforcePageURL(s);
+    }
     out.url = page.url();
     out.title = await page.title().catch(() => "");
+    if (s.blocked.length) out.blocked = s.blocked.slice(-20);
+    if (s.blocked.length > blockedBefore) {
+      const newest = s.blocked[s.blocked.length - 1];
+      return json(res, 200, { ok: false, error: "scope blocked: " + (newest.reason || newest.url), url: out.url, blocked: out.blocked });
+    }
     return json(res, 200, out);
   } catch (e) {
     return json(res, 200, { ok: false, error: String(e && e.message ? e.message : e) });
