@@ -110,8 +110,6 @@ jobs:
       HACKBOT_API_URL: http://127.0.0.1:8080
       HACKBOT_AUTH_USERNAME: admin
       HACKBOT_AUTH_PASSWORD: test-password-123
-      HACKBOT_JWT_SECRET: ci-secret-ci-secret-ci-secret-ci-secret-ci-secret
-      HACKBOT_ENCRYPTION_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
       HACKBOT_OPENCODE_BIN: /bin/true
     steps:
       - uses: actions/checkout@v4
@@ -128,6 +126,10 @@ jobs:
             browser-bridge/package-lock.json
       - name: Build embedded binary
         run: make build
+      - name: Generate test-only secrets
+        run: |
+          echo "HACKBOT_JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "HACKBOT_ENCRYPTION_KEY=$(openssl rand -base64 32 | tr -d '\n')" >> "$GITHUB_ENV"
       - name: Start server
         run: |
           ./bin/hackbot > /tmp/hackbot.log 2>&1 &
