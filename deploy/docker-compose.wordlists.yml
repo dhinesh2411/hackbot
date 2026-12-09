@@ -1,0 +1,12 @@
+# Optional overlay: expose a full SecLists checkout at /usr/share/seclists.
+#
+#   ./scripts/fetch-seclists.sh ~/seclists-full
+#   HACKBOT_SECLISTS_DIR=~/seclists-full \
+#     ./scripts/compose.sh -f deploy/docker-compose.wordlists.yml up -d
+#
+# The image still ships the pinned default wordlists; this overlay replaces the
+# directory so every tool sees the full corpus.
+services:
+  hackbot:
+    volumes:
+      - ${HACKBOT_SECLISTS_DIR:?set HACKBOT_SECLISTS_DIR to a SecLists checkout}:/usr/share/seclists:ro

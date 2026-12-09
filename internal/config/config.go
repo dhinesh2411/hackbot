@@ -39,6 +39,8 @@ type Config struct {
 	OpenCodeBin             string
 	WorkDir                 string
 	APIURL                  string
+	OOBBaseURL              string
+	H1DBPath                string
 	SessionTimeout          time.Duration
 	PlannerTimeout          time.Duration
 	MaxPlannerRounds        int
@@ -141,6 +143,9 @@ func Load() (*Config, error) {
 			cfg.APIURL = "http://127.0.0.1:8080"
 		}
 	}
+
+	cfg.OOBBaseURL = strings.TrimRight(strings.TrimSpace(os.Getenv("HACKBOT_OOB_BASE_URL")), "/")
+	cfg.H1DBPath = strings.TrimSpace(os.Getenv("HACKBOT_H1_DB"))
 
 	if cfg.CORSOrigins = splitCSV(os.Getenv("HACKBOT_CORS_ORIGINS")); len(cfg.CORSOrigins) == 0 {
 		cfg.CORSOrigins = []string{"http://localhost:3000", "http://127.0.0.1:3000"}

@@ -69,7 +69,8 @@ func (s *Store) CoverageGraph(ctx context.Context, engagementID uuid.UUID) (*mod
 
 	rows, err = s.pool.Query(ctx, `
 		SELECT f.id, f.task_id, f.node_id, f.title, f.severity, f.poc, f.evidence_id, f.status,
-		       f.technique_ids, f.incident_notes, f.detected, f.assigned_to, f.created_at, f.updated_at
+		       f.technique_ids, f.incident_notes, f.detected, f.assigned_to,
+		       f.cvss_vector, f.cvss_score, f.vrt, f.cwe, f.remediation, f.created_at, f.updated_at
 		FROM findings f JOIN tasks t ON t.id=f.task_id
 		WHERE t.engagement_id=$1 ORDER BY f.created_at DESC`, engagementID)
 	if err != nil {
@@ -80,7 +81,8 @@ func (s *Store) CoverageGraph(ctx context.Context, engagementID uuid.UUID) (*mod
 		var f model.Finding
 		var poc, techniques []byte
 		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.Title, &f.Severity, &poc, &f.EvidenceID,
-			&f.Status, &techniques, &f.IncidentNotes, &f.Detected, &f.AssignedTo, &f.CreatedAt, &f.UpdatedAt); err != nil {
+			&f.Status, &techniques, &f.IncidentNotes, &f.Detected, &f.AssignedTo,
+			&f.CVSSVector, &f.CVSSScore, &f.VRT, &f.CWE, &f.Remediation, &f.CreatedAt, &f.UpdatedAt); err != nil {
 			return nil, mapErr(err)
 		}
 		f.PoC = jsonOrEmpty(poc)

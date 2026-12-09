@@ -52,7 +52,7 @@ function Login() {
         <form onSubmit={submit}>
           <label>Username<input value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" /></label>
           <label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" autoFocus /></label>
-          {error ? <div className="error-box">{error}</div> : null}
+          {error ? <div className="error-box" role="alert">{error}</div> : null}
           <button className="btn btn-primary" disabled={busy} type="submit">{busy ? "Signing in…" : "Sign in"}</button>
         </form>
         <p className="login-note muted">DB-backed role login (offense/DFIR/blue/patch/admin). API keys and scope rules stay server-side.</p>
@@ -88,10 +88,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <button className="btn btn-ghost" onClick={toggle} title="Toggle light/dark theme" aria-label="Toggle light/dark theme">{theme === "dark" ? "☀ Light" : "☾ Dark"}</button>
           <button className="btn btn-ghost" onClick={logout}>Sign out</button>
         </div>
-        <nav className="nav">
+        <nav className="nav" aria-label="Main navigation">
           {NAV.filter(item => item.roles.includes(role)).map(item => {
             const active = pathname === item.href || pathname.startsWith(item.href + "/");
-            return <a key={item.href} href={item.href} className={"nav-link" + (active ? " active" : "")}>{item.label}</a>;
+            return <a key={item.href} href={item.href} className={"nav-link" + (active ? " active" : "")} aria-current={active ? "page" : undefined}>{item.label}</a>;
           })}
         </nav>
       </header>

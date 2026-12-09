@@ -157,6 +157,7 @@ First check the UI **Health** page and the task detail reason. Then:
 | Task looks frozen | Health: active sessions, last profile success, heartbeat; task error | If stalled, read reason; fix profile/config; Start again. If running, wait for the configured timeout; use Pause/Stop. |
 | All profiles failing / 429 | Health error rate + last error; LLM Profiles connection test | Add/repair a backup profile, reorder the task chain, Start a stalled task; do not repeatedly restart the provider. |
 | opencode crash / not found | session tree error; task error; `HACKBOT_OPENCODE_BIN`; `opencode --version` | Fix PATH/auth; stop the task; start a new one. A crashed session is bounded and failed. |
+| `<defunct>` opencode processes pile up | `docker compose exec hackbot ps -eo stat,comm \| grep '^Z'` | Recreate with the current Compose file (`init: true`); Docker's init reaps the orphaned process groups Hackbot kills at task end. Existing zombies clear on recreate. |
 | Postgres unavailable | `/api/healthz`; Postgres logs; `docker compose ps` | Restart Postgres only; do not delete the volume. Hackbot retries transient writes and reconciles orphaned runs at boot; stalled tasks can be restarted. |
 | SSE disconnected | live dot / "reconnecting"; browser network | It reconnects with `last_event_id`; REST remains source of truth. Refresh the task page if the browser tab slept. |
 | Approval never decided | Approvals pending; approval expiry; plugin wait | Decide or Stop the task; an approval timeout ends the worker session with a clear failed/stalled state. |
@@ -418,8 +419,8 @@ Recreation is safe with the UNC binds + named volumes in `deploy/docker-compose.
 
 ## Migration 0018 deployment runbook
 
-> **Status 2026-12-09:** migration 0018 is applied; live Hackbot is 2.2.0 and
-> passed the 32-check smoke. The Docker Desktop WSL bind-mount failure seen
+> **Status 2026-12-09:** migrations through 0022 are applied; live Hackbot is
+> 2.3.0 and passed the 32-check smoke plus the 17-check UI smoke. The Docker Desktop WSL bind-mount failure seen
 > during the deploy (POSIX `/home/kali/...` sources arriving as empty
 > root-owned overlays) is fixed by mounting the host paths via their
 > `\\wsl.localhost\kali-linux\home\kali` UNC form, with mutable opencode state
@@ -455,7 +456,9 @@ unapplied.
    psql "$HACKBOT_DATABASE_URL" -tAc \
      "select version from schema_migrations order by version desc limit 1;"
    ```
-   The latest value must be `0018_phase8e_auth_sessions.sql`.
+   The latest value must be at least `0018_phase8e_auth_sessions.sql`; the
+   current head is `0022_phase9_finding_report_fields.sql` (0019–0021 add
+   internal tool rules/OOB tables, 0022 adds CVSS/VRT/CWE/remediation).
 5. **Start/deploy the new binary**
    - Start the service and confirm `/api/healthz` and `/api/version`.
 6. **Smoke**
@@ -474,5 +477,78 @@ unapplied.
 
 ### Notes
 
-- 0018 is intentionally not applied by this repository change.
+- Migrations through 0022 are applied on the live database; keep this section
+  as the rollback/deploy reference for older 2.1.x installs.
 - Never run the new binary before step 3 completes.
+
+## Phase 9 operations (2.3.0)
+
+### OOB HTTP callbacks
+
+- Set `HACKBOT_OOB_BASE_URL` to an address the **target** can reach. The default
+  falls back to `HACKBOT_API_URL`; inside the Compose network `127.0.0.1` only
+  reaches the target itself, so use a LAN/public URL for real engagements.
+- Create tokens with the task-detail card or `POST /api/tasks/{id}/oob`; hits
+  land on `/oob/{token}` (any method/sub-path, no auth — the token is the
+  capability). Convert a hit with `POST .../oob/hits/{hitID}/evidence`.
+- HTTP only; DNS callbacks are out of scope. Treat callback headers/body as
+  hostile data.
+
+### h1.db duplicate pre-check
+
+```sh
+./scripts/compose.sh -f deploy/docker-compose.h1.yml up -d
+```
+
+Mounts the host `~/h1-brain` read-only at `/h1-brain`. `GET /api/h1/search?q=`
+and the worker tool `hackbot_h1_search` query the FTS index; `record_finding`
+returns `possible_duplicates` automatically. Without the overlay the endpoint
+returns `enabled=false` (no error).
+
+### Full SecLists
+
+```sh
+./scripts/fetch-seclists.sh ~/seclists-full
+# add HACKBOT_SECLISTS_DIR=/home/kali/seclists-full to .env first
+./scripts/compose.sh -f deploy/docker-compose.wordlists.yml up -d
+```
+
+The default image keeps only the pinned web-content wordlists; the overlay
+replaces `/usr/share/seclists` with the full checkout.
+
+### Browser bridge, metrics, backup
+
+```sh
+./scripts/browser-bridge.sh start|stop|restart|status   # host :19120
+curl -H "Authorization: Bearer $TOKEN" localhost:8080/api/metrics
+./scripts/backup.sh backups                              # pg_dump + sha256
+BASE_URL=http://127.0.0.1:8080 SMOKE_USER=admin SMOKE_PASSWORD=...   CHROME_PATH=/usr/bin/chromium node browser-bridge/ui_smoke.mjs
+```
+
+CI also builds the runtime image, emits an SPDX SBOM and a Trivy SARIF report
+(`image` job). The UI smoke uses the runner's Google Chrome channel.
+
+## OpenCode named-volume backup
+
+The compose stack stores opencode cache/share/state in named volumes
+(`hackbot_opencode-cache`, `hackbot_opencode-share`, `hackbot_opencode-state`),
+not in host bind mounts. Back them up before recreating the container:
+
+```sh
+docker run --rm \
+  -v hackbot_opencode-share:/data \
+  -v "$PWD":/backup alpine \
+  tar -czf /backup/opencode-share.tgz -C /data .
+docker run --rm \
+  -v hackbot_opencode-state:/data \
+  -v "$PWD":/backup alpine \
+  tar -czf /backup/opencode-state.tgz -C /data .
+docker run --rm \
+  -v hackbot_opencode-cache:/data \
+  -v "$PWD":/backup alpine \
+  tar -czf /backup/opencode-cache.tgz -C /data .
+```
+
+Restore with `tar -xzf` into the same volume. The opencode.db is ~900 MB; budget
+space accordingly. The host `~/.config/opencode` bind mount is already covered by
+normal host backups.

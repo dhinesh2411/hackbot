@@ -33,7 +33,7 @@ Every agent starts from **default deny** and gets only its plugin tools:
 | Role | Allowed tools | Steps | Network |
 |---|---|---|---|
 | `planner` | `hackbot_submit_intents` | 20 | none |
-| `worker` | `hackbot_http_request`, `hackbot_run_command`, `hackbot_record_finding`, `hackbot_submit_worker_report` | 40 | only through the gate |
+| `worker` | `hackbot_http_request`, `hackbot_run_command`, `hackbot_record_finding`, `hackbot_list_findings`, `hackbot_oob`, `hackbot_h1_search`, `hackbot_submit_worker_report` | 40 | only through the gate |
 | `reporter` | none (not run by the phase-2 loop; config/preview only) | 10 | none |
 
 The permission object is rendered with `"*": "deny"`, then exact tool allows.
@@ -195,4 +195,4 @@ Phase-3 acceptance results and screenshots are in
 
 ## Phase 8c
 
-Workers additionally receive gated `hackbot_endpoint_import` and `hackbot_verify_finding`, both worker-only. Every call uses `gate()`/`finish()`; planners/reporters do not receive write/verify tools. `hackbot_record_finding` includes endpoint/method/path/param/vulnerability_class and always sends tool_call/session IDs. Registry httpx/katana/nuclei JSONL output is imported after successful runs without failing the tool on ingest errors.
+Workers additionally receive gated `hackbot_endpoint_import`, `hackbot_verify_finding`, the read-only `hackbot_list_findings` (task finding UUIDs/statuses for verification), `hackbot_oob` (HTTP callbacks) and `hackbot_h1_search` (disclosed-report duplicate pre-check). Every call uses `gate()`/`finish()`; planners/reporters do not receive write/verify tools. `hackbot_record_finding` includes endpoint/method/path/param/vulnerability_class and always sends tool_call/session IDs. Registry httpx/katana/nuclei JSONL output is imported after successful runs without failing the tool on ingest errors.

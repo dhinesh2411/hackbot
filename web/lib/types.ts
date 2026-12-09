@@ -84,6 +84,8 @@ export interface Finding {
   id: UUID; task_id: UUID; node_id: UUID | null; title: string;
   severity: string; poc: unknown; evidence_id: UUID | null; status: string;
   technique_ids: string[]; incident_notes: string; detected: string; assigned_to: string;
+  endpoint?: string; method?: string; path?: string;
+  cvss_vector?: string; cvss_score?: number | null; vrt?: string; cwe?: string; remediation?: string;
   created_at: string; updated_at: string;
 }
 export interface FindingDetail extends Finding { evidence?: Evidence }
@@ -91,6 +93,15 @@ export interface Evidence {
   id: UUID; task_id: UUID | null; request: unknown; response: unknown;
   method: string; url: string; status_code: number | null; sha256: string;
   size_bytes: number; source: string; captured_at: string;
+}
+export interface OOBToken {
+  id: UUID; task_id: UUID; token: string; url: string; label: string;
+  hits: number; expires_at: string | null; created_at: string;
+}
+export interface OOBHit {
+  id: UUID; token_id: UUID; token: string; method: string; path: string;
+  query: string; headers: Record<string, string[]>; body: string;
+  remote_addr: string; created_at: string;
 }
 export interface ProcessingNode {
   id: UUID; task_id: UUID; type: string; content: unknown;
@@ -155,6 +166,12 @@ export interface LogEntry {
 export interface TaskMessage {
   id: UUID; task_id: UUID; role: string; content: string; created_at: string;
 }
+export interface H1Report {
+  id: number; program: string; title: string; severity: string;
+  weakness: string; snippet: string; url: string;
+}
+export interface H1SearchResponse { enabled: boolean; query: string; items: H1Report[] }
+
 export interface ListResponse<T> {
   items: T[]; total: number; limit?: number; offset?: number;
 }

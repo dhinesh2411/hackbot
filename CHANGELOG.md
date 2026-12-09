@@ -1,3 +1,18 @@
+## 2.3.0 — 2026-12-09
+
+Phase 9 release: out-of-band callbacks, report-grade findings, HAR UI, and operational hardening.
+
+- **OOB HTTP callback collector**: per-task tokens, public `/oob/{token}` capture (any method/sub-path), authenticated token/hit listing, hit→evidence conversion, task-detail card. HTTP only; DNS callbacks remain out of scope. Migration 0020.
+- **Multipart/form-data** in `hackbot_http_request` (`multipart.fields` + base64 files, 5 MiB cap), with file size/sha256 recorded instead of raw bytes.
+- **Browser iframes/frames**: `frame_selector` on click/fill/get_dom_text/wait_for/upload/screenshot, plus `list_frames`; Playwright CSS pierces open shadow DOM.
+- **HAR/WebSocket viewer**: HAR evidence renders entries, request/response detail, and WebSocket frames instead of raw JSON.
+- **Playwright UI smoke** (`browser-bridge/ui_smoke.mjs`) logs in through the form and checks 16 pages; wired into CI (Google Chrome channel).
+- **Report-grade findings**: `cvss_vector`, `cvss_score` (0–10), `vrt`, `cwe`, `remediation` on create/update, report/PDF output, finding-detail editor, and **SARIF 2.1.0** export at `/api/tasks/{id}/report.sarif`. Migration 0022.
+- **h1.db duplicate pre-check**: read-only SQLite search (`/api/h1/search`), worker tool `hackbot_h1_search`, automatic `possible_duplicates` in `hackbot_record_finding`, and a finding-detail search card. Optional Compose overlay mounts the host database.
+- **Operations**: `/api/metrics` (Prometheus text), `scripts/backup.sh`, `scripts/browser-bridge.sh`, `make bridge/ui-smoke/backup`, full-SecLists overlay + fetch script, `.dockerignore` hardening, Compose healthcheck, CI image job with SBOM + Trivy SARIF.
+- **Runtime fixes**: `init: true` reaps orphaned opencode process groups; boot reconciler repairs stale active tasks even when `finished_at` is set; Debian image installs arjun/commix/testssl (hexdump/procps/dnsutils); container tools verified.
+- Worker `hackbot_list_findings` returns task finding UUIDs for reliable verification; migration 0019/0021 extend the internal auto-approve rule.
+
 ## 2.2.0 — 2026-12-09
 
 Pointer release for the Phase 8c/8d/8e and P0 work.
@@ -8,11 +23,15 @@ Pointer release for the Phase 8c/8d/8e and P0 work.
 - Browser HAR and small screenshots are persisted as browser evidence.
 - Skill importer follows symlinked directories inside the allowlist; task detail exposes matrix coverage alongside asset coverage.
 - Docker runtime adds Python/sqlmap/whatweb/nikto and mounts nuclei templates.
+- Docker runtime also bundles arjun, commix and testssl.sh (plus hexdump/procps/dig); Compose runs the service with `init: true` so the opencode process groups Hackbot kills are reaped instead of accumulating as `<defunct>` zombies over long runs.
 - Docker Desktop WSL mounts fixed: host binds use `\\wsl.localhost` UNC sources (POSIX `/home/...` sources arrived as empty root-owned overlays); mutable opencode state (share DB/state/cache) moved to named volumes seeded by `scripts/bootstrap-opencode-volumes.sh`, so recreates keep opencode config, DB, skills and tools. Image also adds ffuf/gobuster and the pinned SecLists `common.txt` / `raft-small-words.txt` wordlists the tool defaults reference.
 - Context-level WebSocket scope enforcement (popups included).
+- Boot reconciler repairs any task left in an active status by a previous process, including stale rows that already had `finished_at` set (preserves the original timestamp).
 - Per-call principals, browser per-principal contexts, 401-only retry policy.
 - Server-side credential vault, browser/http_form/http_json/basic/bearer/cookie login, TOTP, encrypted sessions and login events.
 - Skill catalog metadata/pagination, policy caps, glob include/exclude, auto-selection at task start and planner matrix context.
+- Worker `hackbot_list_findings` returns task finding UUIDs/status/evidence IDs so verification does not depend on remembering the record response; migration 0019 extends the internal auto-approve rule.
+- Compose service healthcheck on `/api/healthz` (Docker `health=healthy`).
 - P0 source fixes and expanded security tests.
 
 ## 2.1.1 — 2026-12-06

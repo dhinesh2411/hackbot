@@ -202,6 +202,7 @@ createServer(async (req, res) => {
     const timeout = Math.max(1000, Math.min(Number(body.timeout_ms) || 30000, 120000));
     page.setDefaultTimeout(timeout);
     let out = { ok: true, action, url: page.url() };
+    const frameScope = body.frame_selector ? page.frameLocator(String(body.frame_selector)) : page;
     switch (action) {
       case "navigate": {
         if (!/^https?:\/\//i.test(String(body.url || ""))) throw new Error("navigate requires an http(s) url");
@@ -210,14 +211,14 @@ createServer(async (req, res) => {
         break;
       }
       case "click":
-        await page.locator(String(body.selector || "")).first().click({ timeout });
+        await frameScope.locator(String(body.selector || "")).first().click({ timeout });
         break;
       case "fill":
-        await page.locator(String(body.selector || "")).first().fill(String(body.value ?? ""), { timeout });
+        await frameScope.locator(String(body.selector || "")).first().fill(String(body.value ?? ""), { timeout });
         break;
       case "upload": {
         const buf = Buffer.from(String(body.content_b64 || ""), "base64");
-        await page.locator(String(body.selector || "")).first().setInputFiles({
+        await frameScope.locator(String(body.selector || "")).first().setInputFiles({
           name: String(body.filename || "upload.bin"), mimeType: String(body.mime_type || "application/octet-stream"), buffer: buf,
         }, { timeout });
         break;
@@ -225,28 +226,31 @@ createServer(async (req, res) => {
       case "wait_for": {
         const selector = String(body.selector || "");
         const text = String(body.text || "");
-        if (selector) await page.locator(selector).first().waitFor({ state: "visible", timeout });
-        else if (text) await page.getByText(text, { exact: false }).first().waitFor({ state: "visible", timeout });
+        if (selector) await frameScope.locator(selector).first().waitFor({ state: "visible", timeout });
+        else if (text) await frameScope.getByText(text, { exact: false }).first().waitFor({ state: "visible", timeout });
         else throw new Error("wait_for requires selector or text");
         break;
       }
       case "get_dom_text": {
         const selector = String(body.selector || "");
         out.text = selector
-          ? await page.locator(selector).first().innerText({ timeout })
-          : await page.locator("body").innerText({ timeout });
+          ? await frameScope.locator(selector).first().innerText({ timeout })
+          : await frameScope.locator("body").innerText({ timeout });
         out.text = String(out.text).slice(0, 200000);
         break;
       }
       case "screenshot": {
         const selector = String(body.selector || "");
         const buf = selector
-          ? await page.locator(selector).first().screenshot({ timeout })
+          ? await frameScope.locator(selector).first().screenshot({ timeout })
           : await page.screenshot({ fullPage: !!body.full_page, timeout });
         out.screenshot_b64 = buf.toString("base64");
         out.mime = "image/png";
         break;
       }
+      case "list_frames":
+        out.frames = page.frames().map(f => ({ name: f.name(), url: f.url() }));
+        break;
       case "get_console_logs":
         out.console = s.console.slice(-200);
         break;

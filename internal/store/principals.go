@@ -15,8 +15,12 @@ const principalColumns = `id, engagement_id, name, role_label, auth_method, logi
 func scanPrincipal(row Scanner) (model.Principal, error) {
 	var p model.Principal
 	var macro []byte
-	if err := row.Scan(&p.ID, &p.EngagementID, &p.Name, &p.RoleLabel, &p.AuthMethod, &macro, &p.StaticHeadersEncrypted, &p.TokenStorageKey, &p.UsernameEncrypted, &p.PasswordEncrypted, &p.TOTPSecretEncrypted, &p.LoginURL, &p.LoginStrategy, &p.SuccessSelector, &p.SuccessURLContains, &p.FailureSelector, &p.AutoLogin, &p.UsernameField, &p.PasswordField, &p.TokenJSONPath, &p.SessionTTLSeconds, &p.CreatedAt); err != nil {
+	var tokenStorageKey *string
+	if err := row.Scan(&p.ID, &p.EngagementID, &p.Name, &p.RoleLabel, &p.AuthMethod, &macro, &p.StaticHeadersEncrypted, &tokenStorageKey, &p.UsernameEncrypted, &p.PasswordEncrypted, &p.TOTPSecretEncrypted, &p.LoginURL, &p.LoginStrategy, &p.SuccessSelector, &p.SuccessURLContains, &p.FailureSelector, &p.AutoLogin, &p.UsernameField, &p.PasswordField, &p.TokenJSONPath, &p.SessionTTLSeconds, &p.CreatedAt); err != nil {
 		return p, mapErr(err)
+	}
+	if tokenStorageKey != nil {
+		p.TokenStorageKey = *tokenStorageKey
 	}
 	p.LoginMacro = jsonArrayOrEmpty(macro)
 	return p, nil

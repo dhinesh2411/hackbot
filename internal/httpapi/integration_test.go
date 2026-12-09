@@ -629,7 +629,10 @@ func TestEndToEnd(t *testing.T) {
 		if !strings.Contains(hdr.Get("Content-Disposition"), "attachment") {
 			t.Errorf("Content-Disposition = %q", hdr.Get("Content-Disposition"))
 		}
-		e.expect(http.MethodGet, "/api/tasks/"+taskID+"/report.pdf", nil, http.StatusNotImplemented)
+		pdfCode, pdfBody, pdfHdr := e.raw(http.MethodGet, "/api/tasks/"+taskID+"/report.pdf")
+		if pdfCode != http.StatusOK || !strings.HasPrefix(pdfBody, "%PDF-1.4") || pdfHdr.Get("Content-Type") != "application/pdf" {
+			t.Fatalf("report.pdf = %d %q %q", pdfCode, pdfHdr.Get("Content-Type"), pdfBody[:min(20, len(pdfBody))])
+		}
 	})
 
 	t.Run("hitl messages", func(t *testing.T) {

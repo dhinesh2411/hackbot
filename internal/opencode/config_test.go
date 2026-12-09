@@ -58,7 +58,7 @@ func TestRenderPermissionsAndRedaction(t *testing.T) {
 	if plannerPerm["hackbot_http_request"] != nil {
 		t.Fatalf("planner can use http_request: %v", plannerPerm)
 	}
-	if workerPerm["hackbot_http_request"] != "allow" || workerPerm["hackbot_record_finding"] != "allow" || workerPerm["hackbot_submit_intents"] != nil {
+	if workerPerm["hackbot_http_request"] != "allow" || workerPerm["hackbot_record_finding"] != "allow" || workerPerm["hackbot_list_findings"] != "allow" || workerPerm["hackbot_oob"] != "allow" || workerPerm["hackbot_h1_search"] != "allow" || workerPerm["hackbot_submit_intents"] != nil {
 		t.Fatalf("worker permissions = %v", workerPerm)
 	}
 	providers := cfg["provider"].(map[string]any)

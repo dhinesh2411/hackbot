@@ -15,6 +15,7 @@ import (
 	"github.com/dhinesh2411/hackbot/internal/auth"
 	"github.com/dhinesh2411/hackbot/internal/config"
 	"github.com/dhinesh2411/hackbot/internal/cryptoutil"
+	"github.com/dhinesh2411/hackbot/internal/h1brain"
 	"github.com/dhinesh2411/hackbot/internal/logbuf"
 	"github.com/dhinesh2411/hackbot/internal/model"
 	"github.com/dhinesh2411/hackbot/internal/notify"
@@ -25,7 +26,7 @@ import (
 // Version is overridable at build time:
 //
 //	go build -ldflags "-X github.com/dhinesh2411/hackbot/internal/httpapi.Version=1.2.3"
-var Version = "2.2.0"
+var Version = "2.3.0"
 
 // TaskRunner is implemented by the orchestrator.
 type TaskRunner interface {
@@ -52,6 +53,7 @@ type Server struct {
 	logs           *logbuf.Buffer
 	notifier       *notify.Notifier
 	principalLogin *principalsvc.Service
+	h1             *h1brain.Searcher
 	handler        http.Handler
 }
 
@@ -85,6 +87,7 @@ func New(cfg *config.Config, pool *pgxpool.Pool, log *slog.Logger) (*Server, err
 		log:      log,
 		limiter:  newLoginLimiter(10, 5*time.Minute),
 		notifier: notify.New(cfg.NotifyWebhookURL, log),
+		h1:       h1brain.New(cfg.H1DBPath),
 		principalLogin: &principalsvc.Service{
 			Store: st, Cipher: cipher,
 			BrowserURL: cfg.BrowserURL, BrowserToken: cfg.BrowserToken,
@@ -150,6 +153,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/logs/stream", s.streamLogs)
 	mux.HandleFunc("GET /api/operator/health", s.operatorHealth)
 	mux.HandleFunc("GET /api/attack/techniques", s.listAttackTechniques)
+	mux.HandleFunc("GET /api/h1/search", s.h1Search)
+	mux.HandleFunc("GET /api/metrics", s.metrics)
 	mux.HandleFunc("GET /api/tool-definitions", s.listToolDefinitions)
 	mux.HandleFunc("GET /api/skills", s.listSkills)
 	mux.HandleFunc("GET /api/skills/search", s.searchSkills)
@@ -183,6 +188,13 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{id}/incident-timeline.md", s.taskIncidentTimeline)
 	mux.HandleFunc("PATCH /api/nodes/{id}", s.updateNode)
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	// Public out-of-band callbacks: the token is the capability. Any method and
+	// any sub-path is captured (e.g. /oob/<token>/exfil?x=1). Methods are
+	// registered explicitly because the SPA catch-all is "GET /".
+	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
+		mux.HandleFunc(method+" /oob/{token}", s.oobCallback)
+		mux.HandleFunc(method+" /oob/{token}/{rest...}", s.oobCallback)
+	}
 
 	// engagements
 	mux.HandleFunc("GET /api/engagements", s.listEngagements)
@@ -249,6 +261,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{id}/events", s.streamTaskEvents)
 	mux.HandleFunc("GET /api/tasks/{id}/report.md", s.reportMarkdown)
 	mux.HandleFunc("GET /api/tasks/{id}/report.pdf", s.reportPDF)
+	mux.HandleFunc("GET /api/tasks/{id}/report.sarif", s.reportSARIF)
+	mux.HandleFunc("POST /api/tasks/{id}/oob", s.createOOBToken)
+	mux.HandleFunc("GET /api/tasks/{id}/oob", s.listOOB)
+	mux.HandleFunc("POST /api/tasks/{id}/oob/hits/{hitID}/evidence", s.captureOOBEvidence)
 	mux.HandleFunc("POST /api/tasks/{id}/start", s.startTask)
 	mux.HandleFunc("POST /api/tasks/{id}/stop", s.stopTask)
 	mux.HandleFunc("POST /api/tasks/{id}/pause", s.pauseTask)

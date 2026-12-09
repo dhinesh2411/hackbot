@@ -40,8 +40,8 @@ func (s *Server) createEvidence(w http.ResponseWriter, r *http.Request) {
 	if req.Source == "" {
 		req.Source = "manual"
 	}
-	if req.Source != "tool" && req.Source != "proxy" && req.Source != "manual" && req.Source != "browser" {
-		writeValidation(w, "source must be tool, proxy, manual or browser")
+	if req.Source != "tool" && req.Source != "proxy" && req.Source != "manual" && req.Source != "browser" && req.Source != "oob" {
+		writeValidation(w, "source must be tool, proxy, manual, browser or oob")
 		return
 	}
 	if req.TaskID != nil {

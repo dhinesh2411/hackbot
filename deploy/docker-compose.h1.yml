@@ -1,0 +1,10 @@
+# Optional overlay: mount the host HackerOne disclosed-report database read-only.
+#
+#   ./scripts/compose.sh -f deploy/docker-compose.h1.yml up -d
+#
+# The app reads it only when the file exists; without this overlay the
+# duplicate pre-check reports enabled=false.
+services:
+  hackbot:
+    volumes:
+      - ${HACKBOT_HOST_UNC:-\\wsl.localhost\kali-linux\home\kali}\h1-brain:/h1-brain:ro

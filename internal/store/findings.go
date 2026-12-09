@@ -13,7 +13,8 @@ import (
 
 const findingColumns = `id, task_id, node_id, title, severity, poc, evidence_id, principal_id,
 	fingerprint, verification_status, verification_reason, status,
-	technique_ids, incident_notes, detected, assigned_to, created_at, updated_at`
+	technique_ids, incident_notes, detected, assigned_to,
+	cvss_vector, cvss_score, vrt, cwe, remediation, created_at, updated_at`
 
 func scanFinding(row Scanner) (model.Finding, error) {
 	var f model.Finding
@@ -22,6 +23,7 @@ func scanFinding(row Scanner) (model.Finding, error) {
 	if err := row.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.Title, &f.Severity, &poc,
 		&f.EvidenceID, &f.PrincipalID, &fingerprint, &verificationStatus, &verificationReason,
 		&f.Status, &techniques, &f.IncidentNotes, &f.Detected, &f.AssignedTo,
+		&f.CVSSVector, &f.CVSSScore, &f.VRT, &f.CWE, &f.Remediation,
 		&f.CreatedAt, &f.UpdatedAt); err != nil {
 		return f, mapErr(err)
 	}
@@ -53,6 +55,11 @@ type CreateFindingParams struct {
 	IncidentNotes string
 	Detected      string
 	AssignedTo    string
+	CVSSVector    string
+	CVSSScore     *float64
+	VRT           string
+	CWE           string
+	Remediation   string
 }
 
 // CreateFinding inserts a finding, validating the node belongs to the task.
@@ -71,14 +78,16 @@ func (s *Store) CreateFinding(ctx context.Context, p CreateFindingParams) (*mode
 	}
 	row := s.pool.QueryRow(ctx, `
 		INSERT INTO findings (task_id, node_id, title, severity, poc, evidence_id, principal_id, status,
-			technique_ids, incident_notes, detected, assigned_to)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+			technique_ids, incident_notes, detected, assigned_to,
+			cvss_vector, cvss_score, vrt, cwe, remediation)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17
 		WHERE ($2::uuid IS NULL OR EXISTS (
 			SELECT 1 FROM exploration_nodes WHERE id = $2 AND task_id = $1
 		))
 		RETURNING `+findingColumns,
 		p.TaskID, p.NodeID, p.Title, p.Severity, []byte(p.PoC), p.EvidenceID, p.PrincipalID, p.Status,
-		[]byte(p.TechniqueIDs), p.IncidentNotes, p.Detected, p.AssignedTo)
+		[]byte(p.TechniqueIDs), p.IncidentNotes, p.Detected, p.AssignedTo,
+		p.CVSSVector, p.CVSSScore, p.VRT, p.CWE, p.Remediation)
 	f, err := scanFinding(row)
 	if err != nil {
 		if err == ErrNotFound {
@@ -170,7 +179,8 @@ func (s *Store) ListFindings(ctx context.Context, f FindingFilter) ([]model.Find
 	rows, err := s.pool.Query(ctx, fmt.Sprintf(`
 		SELECT f.id, f.task_id, f.node_id, f.title, f.severity, f.poc, f.evidence_id, f.principal_id,
 		       f.fingerprint, f.verification_status, f.verification_reason, f.status,
-		       f.technique_ids, f.incident_notes, f.detected, f.assigned_to, f.created_at, f.updated_at
+		       f.technique_ids, f.incident_notes, f.detected, f.assigned_to,
+		       f.cvss_vector, f.cvss_score, f.vrt, f.cwe, f.remediation, f.created_at, f.updated_at
 		FROM findings f JOIN tasks t ON t.id = f.task_id
 		WHERE %s
 		ORDER BY f.created_at DESC
@@ -201,6 +211,11 @@ type FindingUpdate struct {
 	IncidentNotes *string
 	Detected      *string
 	AssignedTo    *string
+	CVSSVector    *string
+	CVSSScore     *float64
+	VRT           *string
+	CWE           *string
+	Remediation   *string
 }
 
 // UpdateFinding applies a partial update.
@@ -222,10 +237,16 @@ func (s *Store) UpdateFinding(ctx context.Context, id uuid.UUID, u FindingUpdate
 			technique_ids = COALESCE($7, technique_ids),
 			incident_notes = COALESCE($8, incident_notes),
 			detected = COALESCE($9, detected),
-			assigned_to = COALESCE($10, assigned_to)
+			assigned_to = COALESCE($10, assigned_to),
+			cvss_vector = COALESCE($11, cvss_vector),
+			cvss_score = COALESCE($12, cvss_score),
+			vrt = COALESCE($13, vrt),
+			cwe = COALESCE($14, cwe),
+			remediation = COALESCE($15, remediation)
 		WHERE id = $1
 		RETURNING `+findingColumns,
-		id, u.Title, u.Severity, poc, u.EvidenceID, u.Status, techniques, u.IncidentNotes, u.Detected, u.AssignedTo)
+		id, u.Title, u.Severity, poc, u.EvidenceID, u.Status, techniques, u.IncidentNotes, u.Detected, u.AssignedTo,
+		u.CVSSVector, u.CVSSScore, u.VRT, u.CWE, u.Remediation)
 	f, err := scanFinding(row)
 	if err != nil {
 		return nil, err
@@ -272,7 +293,8 @@ func (s *Store) ListFindingsWithEvidence(ctx context.Context, taskID uuid.UUID) 
 	rows, err := s.pool.Query(ctx, `
 		SELECT f.id, f.task_id, f.node_id, f.title, f.severity, f.poc, f.evidence_id, f.principal_id,
 		       f.fingerprint, f.verification_status, f.verification_reason, f.status,
-		       f.technique_ids, f.incident_notes, f.detected, f.assigned_to, f.created_at, f.updated_at,
+		       f.technique_ids, f.incident_notes, f.detected, f.assigned_to,
+		       f.cvss_vector, f.cvss_score, f.vrt, f.cwe, f.remediation, f.created_at, f.updated_at,
 		       e.id, e.task_id, e.principal_id, e.request, e.response, e.method, e.url, e.status_code, e.sha256, e.size_bytes, e.source, e.captured_at
 		FROM findings f
 		LEFT JOIN evidence e ON e.id = f.evidence_id
@@ -296,7 +318,8 @@ func (s *Store) ListFindingsWithEvidence(ctx context.Context, taskID uuid.UUID) 
 		var evCaptured *time.Time
 		if err := rows.Scan(&d.ID, &d.TaskID, &d.NodeID, &d.Title, &d.Severity, &poc, &d.EvidenceID, &d.PrincipalID,
 			&fingerprint, &verificationStatus, &verificationReason, &d.Status,
-			&techniques, &d.IncidentNotes, &d.Detected, &d.AssignedTo, &d.CreatedAt, &d.UpdatedAt,
+			&techniques, &d.IncidentNotes, &d.Detected, &d.AssignedTo,
+			&d.CVSSVector, &d.CVSSScore, &d.VRT, &d.CWE, &d.Remediation, &d.CreatedAt, &d.UpdatedAt,
 			&evID, &evTask, &evPrincipal, &req, &resp, &evMethod, &evURL, &evStatus, &evSHA, &evSize, &evSource, &evCaptured); err != nil {
 			return nil, mapErr(err)
 		}

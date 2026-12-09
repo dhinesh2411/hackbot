@@ -171,7 +171,7 @@ func Parse(toolName string, input json.RawMessage) Parsed {
 // scope targets.
 func IsInternal(toolName string) bool {
 	switch strings.ToLower(strings.TrimSpace(toolName)) {
-	case "hackbot_submit_intents", "hackbot_submit_worker_report", "hackbot_record_finding":
+	case "hackbot_submit_intents", "hackbot_submit_worker_report", "hackbot_record_finding", "hackbot_list_findings", "hackbot_oob", "hackbot_h1_search":
 		return true
 	}
 	return false

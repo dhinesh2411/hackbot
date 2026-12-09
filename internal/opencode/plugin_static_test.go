@@ -29,12 +29,12 @@ func TestPluginToolsWorkerOnlyAndGated(t *testing.T) {
 	if worker < 0 {
 		t.Fatal("worker block missing")
 	}
-	for _, name := range []string{"hackbot_endpoint_import", "hackbot_verify_finding"} {
+	for _, name := range []string{"hackbot_list_findings", "hackbot_oob", "hackbot_h1_search", "hackbot_endpoint_import", "hackbot_verify_finding"} {
 		i := strings.Index(s, `name: "`+name+`"`)
 		if i < 0 || i < worker {
 			t.Fatalf("%s not inside worker block", name)
 		}
-		seg := s[i : i+2500]
+		seg := s[i : i+6000]
 		if !strings.Contains(seg, "gate(") || !strings.Contains(seg, "finish(") {
 			t.Fatalf("%s lacks gate/finish", name)
 		}

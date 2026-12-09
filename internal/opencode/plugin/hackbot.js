@@ -199,6 +199,37 @@ function abortableSignal(context) {
   }
 }
 
+function buildMultipart(spec) {
+  if (!spec || typeof spec !== "object") throw new Error("multipart: object required")
+  const form = new FormData()
+  const fields = {}
+  if (spec.fields && typeof spec.fields === "object") {
+    for (const [k, v] of Object.entries(spec.fields)) {
+      if (v === undefined || v === null) continue
+      fields[String(k)] = String(v)
+      form.append(String(k), String(v))
+    }
+  }
+  const files = []
+  const items = Array.isArray(spec.files) ? spec.files : []
+  let total = 0
+  for (const f of items) {
+    const field = String(f.field || "").trim()
+    if (!field) throw new Error("multipart: file field is required")
+    const filename = String(f.filename || "file.bin")
+    const type = String(f.content_type || "application/octet-stream")
+    const b64 = String(f.content_b64 || "")
+    if (!b64) throw new Error("multipart: content_b64 is required for " + field)
+    let buf
+    try { buf = Buffer.from(b64, "base64") } catch { throw new Error("multipart: invalid base64 for " + field) }
+    total += buf.length
+    if (total > 5*1024*1024) throw new Error("multipart: files exceed 5 MiB")
+    form.append(field, new Blob([buf], { type }), filename)
+    files.push({ field, filename, content_type: type, size: buf.length, sha256: createHash("sha256").update(buf).digest("hex") })
+  }
+  return { form, fields, files }
+}
+
 async function httpRequest(input, context) {
   const method = String(input.method || "GET").toUpperCase()
   const url = String(input.url || "")
@@ -215,10 +246,25 @@ async function httpRequest(input, context) {
     body = JSON.stringify(body)
     if (!hasHeader(headers, "content-type")) headers["content-type"] = "application/json"
   }
-  if (body !== undefined && body !== null) headers["content-length"] = String(Buffer.byteLength(body))
+  let form = null
+  let multipartMeta = null
+  if (input.multipart) {
+    if (body !== undefined && body !== null) throw new Error("http_request: use body or multipart, not both")
+    const built = buildMultipart(input.multipart)
+    form = built.form
+    multipartMeta = { fields: built.fields, files: built.files }
+    for (const k of Object.keys(headers)) {
+      const l = k.toLowerCase()
+      if (l === "content-type" || l === "content-length") delete headers[k]
+    }
+    if (method === "GET" || method === "HEAD") throw new Error("http_request: multipart requires POST/PUT/PATCH")
+  }
+  if (form === null && body !== undefined && body !== null) headers["content-length"] = String(Buffer.byteLength(body))
 
   const g = await gate("hackbot_http_request", {
-    method, url, headers, body,
+    method, url, headers,
+    body: form === null ? body : undefined,
+    multipart: multipartMeta || undefined,
     principal_id: ctx.principalID || null,
   })
   const ab = abortableSignal(context)
@@ -227,7 +273,7 @@ async function httpRequest(input, context) {
       const res = await fetch(url, {
         method,
         headers: requestHeaderSet,
-        body: body === undefined || body === null ? undefined : body,
+        body: form !== null ? form : (body === undefined || body === null ? undefined : body),
         redirect: "manual",
         signal: ab.signal,
       })
@@ -263,7 +309,7 @@ async function httpRequest(input, context) {
     const preview = chosen.capped.text.slice(0, MODEL_BODY_MAX_BYTES)
     const evidence = await postEvidence({
       task_id: TASK_ID,
-      request: { method, url, headers, body: body === undefined ? null : body },
+      request: { method, url, headers, body: form !== null ? JSON.stringify({ multipart: multipartMeta }) : (body === undefined ? null : body) },
       response: { status: chosen.res.status, headers: respHeaders, body: chosen.capped.text, truncated: chosen.capped.truncated },
       method,
       url,
@@ -449,7 +495,7 @@ async function recordFinding(input) {
       tool_call_id: g.toolCallId,
       session_id: SESSION_ID,
     }
-    for (const k of ["endpoint","method","path","param","vulnerability_class"]) if (input[k] !== undefined) payload[k] = input[k]
+    for (const k of ["endpoint","method","path","param","vulnerability_class","cvss_vector","cvss_score","vrt","cwe","remediation"]) if (input[k] !== undefined) payload[k] = input[k]
     if (INTENT_NODE_ID) payload.node_id = INTENT_NODE_ID
     if (evidenceId) payload.evidence_id = evidenceId
     const r = await apiFetch("/api/findings", { method: "POST", body: JSON.stringify(payload) })
@@ -459,14 +505,83 @@ async function recordFinding(input) {
       throw new Error(msg)
     }
     const findingId = r.body && r.body.id
-    await finish(g.toolCallId, "completed", { finding_id: findingId, severity }, "", evidenceId)
-    return { content: JSON.stringify({ finding_id: findingId, severity, evidence_id: evidenceId || null }) }
+    let duplicates = []
+    try {
+      const q = [title, input.vulnerability_class || "", input.cwe || ""].filter(Boolean).join(" ")
+      const h1 = await apiFetch("/api/h1/search?q=" + encodeURIComponent(q) + "&limit=3")
+      if (h1.res.ok && h1.body && h1.body.enabled) duplicates = h1.body.items || []
+    } catch {}
+    const out = { finding_id: findingId, severity, evidence_id: evidenceId || null, possible_duplicates: duplicates }
+    await finish(g.toolCallId, "completed", out, "", evidenceId)
+    return { content: JSON.stringify(out) }
   } catch (e) {
     // finish() is idempotent enough: if it already ran failed, this is a no-op
     // update to the same terminal state; guard by only finishing for unexpected errors.
     if (!(e && e.message && String(e.message).startsWith("record_finding"))) {
       await finish(g.toolCallId, "failed", null, String(e && e.message ? e.message : e))
     }
+    throw e
+  }
+}
+
+async function listFindings(input) {
+  const limit = Math.min(Math.max(Number(input.limit) || 20, 1), 100)
+  const g = await gate("hackbot_list_findings", { limit })
+  try {
+    const r = await apiFetch("/api/findings?task_id=" + TASK_ID + "&limit=" + limit)
+    if (!r.res.ok) throw new Error("list_findings failed: " + r.text)
+    const items = ((r.body && r.body.items) || []).map((f) => ({
+      id: f.id,
+      title: f.title,
+      severity: f.severity,
+      status: f.status,
+      verification_status: f.verification_status || "unverified",
+      evidence_id: f.evidence_id || null,
+    }))
+    await finish(g.toolCallId, "completed", { count: items.length }, "", null)
+    return { content: JSON.stringify({ items }) }
+  } catch (e) {
+    await finish(g.toolCallId, "failed", null, String(e && e.message ? e.message : e))
+    throw e
+  }
+}
+
+async function oobTool(input) {
+  const action = String(input.action || "list").toLowerCase()
+  const g = await gate("hackbot_oob", { action, label: input.label || "", hit_id: input.hit_id || "" })
+  try {
+    let r
+    if (action === "new") {
+      r = await apiFetch("/api/tasks/" + TASK_ID + "/oob", { method: "POST", body: JSON.stringify({ label: input.label || "" }) })
+    } else if (action === "evidence") {
+      const hitID = String(input.hit_id || "").trim()
+      if (!hitID) throw new Error("oob: hit_id is required for evidence")
+      r = await apiFetch("/api/tasks/" + TASK_ID + "/oob/hits/" + encodeURIComponent(hitID) + "/evidence", { method: "POST", body: "{}" })
+    } else {
+      r = await apiFetch("/api/tasks/" + TASK_ID + "/oob")
+    }
+    if (!r.res.ok) throw new Error("oob failed: " + r.text)
+    const evidenceID = action === "evidence" && r.body && r.body.id ? r.body.id : null
+    await finish(g.toolCallId, "completed", r.body, "", evidenceID)
+    return { content: JSON.stringify(r.body) }
+  } catch (e) {
+    await finish(g.toolCallId, "failed", null, String(e && e.message ? e.message : e))
+    throw e
+  }
+}
+
+async function h1Search(input) {
+  const query = String(input.query || "").trim()
+  if (query.length < 2) throw new Error("h1_search: query must be at least 2 characters")
+  const limit = Math.min(Math.max(Number(input.limit) || 5, 1), 20)
+  const g = await gate("hackbot_h1_search", { query, limit })
+  try {
+    const r = await apiFetch("/api/h1/search?q=" + encodeURIComponent(query) + "&limit=" + limit)
+    if (!r.res.ok) throw new Error("h1_search failed: " + r.text)
+    await finish(g.toolCallId, "completed", r.body, "", null)
+    return { content: JSON.stringify(r.body) }
+  } catch (e) {
+    await finish(g.toolCallId, "failed", null, String(e && e.message ? e.message : e))
     throw e
   }
 }
@@ -579,7 +694,7 @@ async function bridgeCall(action, input) {
     body: JSON.stringify({
       task_id: TASK_ID, session_id: SESSION_ID, principal_id: input.principal_id || "", action,
       scope: { api: API, token: TOKEN },
-      url: input.url || "", selector: input.selector || "", value: input.value ?? "",
+      url: input.url || "", selector: input.selector || "", frame_selector: input.frame_selector || "", value: input.value ?? "",
       text: input.text || "", full_page: !!input.full_page,
       steps: input.steps || [], state: input.state || null,
       filename: input.filename || "", mime_type: input.mime_type || "", content_b64: input.content_b64 || "",
@@ -640,7 +755,7 @@ async function ensureBrowserPrincipal(pid, explicit) {
 
 async function browserTool(input, context) {
   const action = String(input.action || "").toLowerCase()
-  const allowed = new Set(["navigate", "screenshot", "get_dom_text", "click", "fill", "upload", "wait_for", "get_console_logs", "get_network_requests", "get_har"])
+  const allowed = new Set(["navigate", "screenshot", "get_dom_text", "click", "fill", "upload", "wait_for", "get_console_logs", "get_network_requests", "get_har", "list_frames"])
   if (!allowed.has(action)) throw new Error("browser: unsupported action " + action)
   const explicitPrincipalID = String(input.principal_id || "").trim()
   const pid = explicitPrincipalID || activePrincipalID
@@ -650,7 +765,7 @@ async function browserTool(input, context) {
   if (action === "navigate" && !/^https?:\/\//i.test(targetURL)) throw new Error("browser: navigate requires an http(s) url")
   const uploadContent = action === "upload" ? Buffer.from(String(input.content_b64 || ""), "base64") : null
   const g = await gate("hackbot_browser", {
-    action, url: targetURL, selector: input.selector || "", value: input.value ?? "", text: input.text || "",
+    action, url: targetURL, selector: input.selector || "", value: input.value ?? "", text: input.text || "", frame_selector: input.frame_selector || "",
     principal_id: pid || null,
     ...(action === "upload" ? { filename: input.filename || "", mime_type: input.mime_type || "",
       content_sha256: uploadContent ? createHash("sha256").update(uploadContent).digest("hex") : "" } : {}),
@@ -668,7 +783,7 @@ async function browserTool(input, context) {
     if (action === "get_har" && out.har) {
       try {
         const payload = JSON.stringify({ har: out.har, websockets: out.websockets || [] })
-        if (payload.length <= 200000) {
+        if (payload.length <= 1000000) {
           const ev = await postEvidence({
             task_id: TASK_ID, principal_id: pid || null, source: "browser",
             request: { method: "HAR", url: targetURL, headers: {}, body: null },
@@ -681,7 +796,7 @@ async function browserTool(input, context) {
         }
       } catch (e) { out.har_evidence_error = String(e && e.message ? e.message : e) }
     }
-    if (action === "screenshot" && out.screenshot_b64 && out.screenshot_b64.length <= 180000) {
+    if (action === "screenshot" && out.screenshot_b64 && out.screenshot_b64.length <= 500000) {
       try {
         const ev = await postEvidence({
           task_id: TASK_ID, principal_id: pid || null, source: "browser",
@@ -904,7 +1019,7 @@ export default Plugin.define({
     await ctx.tool.transform((editor) => {
       if (!DISABLE_HTTP_SHELL) editor.add({
         name: "hackbot_http_request",
-        description: "Perform an HTTP request through the Hackbot scope/approval gate. Returns {status,headers,body,evidence_id}. Use this for ALL HTTP traffic; include evidence_id when recording a finding.",
+        description: "Perform an HTTP request through the Hackbot scope/approval gate. Returns {status,headers,body,evidence_id}. Use this for ALL HTTP traffic; include evidence_id when recording a finding. Supports multipart/form-data via {multipart:{fields,files:[{field,filename,content_b64,content_type}]}} (max 5 MiB total).",
         input: {
           type: "object",
           properties: {
@@ -912,6 +1027,27 @@ export default Plugin.define({
             url: { type: "string" },
             headers: { type: "object", additionalProperties: { type: "string" } },
             body: {},
+            multipart: {
+              type: "object",
+              properties: {
+                fields: { type: "object", additionalProperties: { type: "string" } },
+                files: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      field: { type: "string" },
+                      filename: { type: "string" },
+                      content_b64: { type: "string" },
+                      content_type: { type: "string" },
+                    },
+                    required: ["field", "filename", "content_b64"],
+                    additionalProperties: false,
+                  },
+                },
+              },
+              additionalProperties: false,
+            },
             auto_login: { type: "boolean" },
             retry_on_auth: { type: "boolean" },
             principal_id: { type: "string" },
@@ -956,7 +1092,7 @@ export default Plugin.define({
 
       editor.add({
         name: "hackbot_record_finding",
-        description: "Record a finding. High/critical findings MUST include the evidence_id returned by hackbot_http_request.",
+        description: "Record a finding. High/critical findings MUST include the evidence_id returned by hackbot_http_request. Optional report fields: cvss_vector, cvss_score (0-10), vrt, cwe, remediation. The response includes possible_duplicates from the local h1.db when available.",
         input: {
           type: "object",
           properties: {
@@ -966,6 +1102,11 @@ export default Plugin.define({
             evidence_id: { type: "string" },
             endpoint: { type: "string" }, method: { type: "string" }, path: { type: "string" },
             param: { type: "string" }, vulnerability_class: { type: "string" },
+            cvss_vector: { type: "string" },
+            cvss_score: { type: "number" },
+            vrt: { type: "string" },
+            cwe: { type: "string" },
+            remediation: { type: "string" },
             asset_ids: { type: "array", items: { type: "string" } },
           },
           required: ["title", "severity"],
@@ -1004,6 +1145,41 @@ export default Plugin.define({
       // Phase 6: registry tools are registered per enabled task snapshot.
       if (AGENT_ROLE === "worker") {
         editor.add({
+          name: "hackbot_list_findings",
+          description: "List findings recorded for this task. Returns each finding's UUID (use it with hackbot_verify_finding), severity, status, verification status and evidence_id.",
+          input: { type: "object", properties: { limit: { type: "number" } }, additionalProperties: false },
+          options: { codemode: false },
+          execute: listFindings,
+        })
+        editor.add({
+          name: "hackbot_h1_search",
+          description: "Search the local HackerOne disclosed-report database for similar reports before recording a finding. Read-only. Returns title/severity/weakness/program/url/snippet for the top matches.",
+          input: {
+            type: "object",
+            properties: { query: { type: "string" }, limit: { type: "number" } },
+            required: ["query"],
+            additionalProperties: false,
+          },
+          options: { codemode: false },
+          execute: h1Search,
+        })
+        editor.add({
+          name: "hackbot_oob",
+          description: "Out-of-band HTTP callback collector (HTTP only, no DNS). action=new mints a unique callback URL to hand to a blind SSRF/XXE/RCE target; action=list returns tokens and recent hits; action=evidence (hit_id) turns a hit into evidence_id for a finding.",
+          input: {
+            type: "object",
+            properties: {
+              action: { type: "string", enum: ["new", "list", "evidence"] },
+              label: { type: "string" },
+              hit_id: { type: "string" },
+            },
+            required: ["action"],
+            additionalProperties: false,
+          },
+          options: { codemode: false },
+          execute: oobTool,
+        })
+        editor.add({
           name: "hackbot_endpoint_import",
           description: "Import endpoint records into the current engagement through the gate. Input: {source, records[]}.",
           input: { type: "object", properties: { source: { type: "string", enum: ["httpx","katana","nuclei","openapi","graphql","js"] }, records: { type: "array", items: {} } }, required: ["source","records"], additionalProperties: false },
@@ -1024,9 +1200,13 @@ export default Plugin.define({
           input: { type: "object", properties: { finding_id: { type: "string" }, principal_id: { type: "string" }, expect: { type: "string", enum: ["same","different"] }, mode: { type: "string", enum: ["normalized","exact","status"] } }, required: ["finding_id"], additionalProperties: false },
           options: { codemode: false },
           execute: async (input) => {
-            const g = await gate("hackbot_verify_finding", { finding_id: input.finding_id, principal_id: input.principal_id || "", expect: input.expect || "", mode: input.mode || "" })
+            const fid = String(input.finding_id || "").trim()
+            if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(fid)) {
+              throw new Error("verify_finding: finding_id must be a finding UUID; get it from hackbot_record_finding or hackbot_list_findings")
+            }
+            const g = await gate("hackbot_verify_finding", { finding_id: fid, principal_id: input.principal_id || "", expect: input.expect || "", mode: input.mode || "" })
             try {
-              const r = await apiFetch("/api/findings/" + encodeURIComponent(input.finding_id) + "/verify", { method: "POST", body: JSON.stringify({ principal_id: input.principal_id || undefined, expect: input.expect || undefined, mode: input.mode || undefined }) })
+              const r = await apiFetch("/api/findings/" + encodeURIComponent(fid) + "/verify", { method: "POST", body: JSON.stringify({ principal_id: input.principal_id || undefined, expect: input.expect || undefined, mode: input.mode || undefined }) })
               if (!r.res.ok) throw new Error("verify failed: " + r.text)
               await finish(g.toolCallId, "completed", r.body, "", null)
               return { content: JSON.stringify(r.body) }
@@ -1040,13 +1220,14 @@ export default Plugin.define({
             if (!BROWSER_URL) continue
             editor.add({
               name: "hackbot_browser",
-              description: "Playwright browser: navigate(url), screenshot(selector?), get_dom_text(selector?), click(selector), fill(selector,value), wait_for(selector|text), get_console_logs(), get_network_requests(). Every action is scope-gated; get_network_requests returns evidence_id-bound requests for findings.",
+              description: "Playwright browser: navigate(url), screenshot(selector?), get_dom_text(selector?), click(selector), fill(selector,value), wait_for(selector|text), list_frames(), get_console_logs(), get_network_requests(), get_har(). Pass frame_selector to click/fill/get_dom_text/wait_for for iframes; CSS selectors pierce open shadow DOM. Every action is scope-gated; get_network_requests returns evidence_id-bound requests for findings.",
               input: {
                 type: "object",
                 properties: {
                   action: { type: "string", enum: ["navigate", "screenshot", "get_dom_text", "click", "fill", "upload", "wait_for", "get_console_logs", "get_network_requests", "get_har"] },
                   url: { type: "string" },
                   selector: { type: "string" },
+                  frame_selector: { type: "string" },
                   value: { type: "string" },
                   text: { type: "string" },
                   filename: { type: "string" },

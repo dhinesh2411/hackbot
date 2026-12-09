@@ -126,6 +126,17 @@ func (m *Manager) autoSelectSkillsAtStart(ctx context.Context, task *model.Task)
 	for _, a := range assets {
 		tags = append(tags, strings.ToLower(a.Type))
 	}
+	if endpoints, e := m.store.ListEndpoints(ctx, task.EngagementID); e == nil {
+		for _, ep := range endpoints {
+			for _, tech := range strings.FieldsFunc(strings.ToLower(ep.DetectedTech), func(r rune) bool {
+				return r == ',' || r == ';' || r == ' ' || r == '|'
+			}) {
+				if tech != "" {
+					tags = append(tags, tech)
+				}
+			}
+		}
+	}
 	for _, role := range []string{"planner", "worker", "reporter"} {
 		has, err := m.store.TaskRoleHasSkills(ctx, task.ID, role)
 		if err != nil {

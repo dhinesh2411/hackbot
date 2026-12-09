@@ -120,3 +120,19 @@ func TestReportShowsPrincipalAndEndpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestReportPDFRenders(t *testing.T) {
+	e := newEnv(t)
+	eng := makeEngagement(t, e, "phase-a-report-pdf")
+	task := makeTask(t, e, eng)
+	code, body, hdr := e.raw(http.MethodGet, "/api/tasks/"+task+"/report.pdf")
+	if code != http.StatusOK {
+		t.Fatalf("pdf status %d", code)
+	}
+	if hdr.Get("Content-Type") != "application/pdf" || !strings.HasPrefix(body, "%PDF-1.4") {
+		t.Fatalf("not a pdf: %s", hdr.Get("Content-Type"))
+	}
+	if len(body) < 500 {
+		t.Fatalf("pdf too small: %d", len(body))
+	}
+}

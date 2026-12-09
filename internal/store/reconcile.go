@@ -23,8 +23,8 @@ func (s *Store) ReconcileOrphanRuns(ctx context.Context) (tasks int64, sessions 
 			UPDATE tasks
 			SET status = 'stalled',
 			    error = 'server restarted while task was active; inspect logs and resume',
-			    finished_at = now()
-			WHERE status IN ('running','planning','awaiting_approval') AND finished_at IS NULL`)
+			    finished_at = COALESCE(finished_at, now())
+			WHERE status IN ('running','planning','awaiting_approval')`)
 		if err != nil {
 			return out, mapErr(err)
 		}

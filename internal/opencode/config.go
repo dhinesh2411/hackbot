@@ -253,6 +253,9 @@ func agentPermissions(role string, allowExternal, allowSkills bool) map[string]s
 		perms["hackbot_http_request"] = "allow"
 		perms["hackbot_run_command"] = "allow"
 		perms["hackbot_record_finding"] = "allow"
+		perms["hackbot_list_findings"] = "allow"
+		perms["hackbot_oob"] = "allow"
+		perms["hackbot_h1_search"] = "allow"
 		perms["hackbot_submit_worker_report"] = "allow"
 	}
 	return perms

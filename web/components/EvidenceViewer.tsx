@@ -5,6 +5,7 @@ import { api, errMessage, jsonInit } from "@/lib/api";
 import type { Evidence, ListResponse, Principal, Replay } from "@/lib/types";
 import { Button, ErrorBox, Loading, Pill, fmtTime } from "./ui";
 import { JsonBlock } from "./JsonBlock";
+import HarViewer from "./HarViewer";
 
 export default function EvidenceViewer({ evidenceId, onClose, sanitized = false, canReplay = true }: { evidenceId: string; onClose?: () => void; sanitized?: boolean; canReplay?: boolean }) {
   const [ev, setEv] = useState<Evidence | null>(null);
@@ -36,6 +37,15 @@ export default function EvidenceViewer({ evidenceId, onClose, sanitized = false,
     if (!canReplay || sanitized) return;
     api<ListResponse<Principal>>(`/api/evidence/${evidenceId}/principals`).then(r => setPrincipals(r.items || [])).catch(() => {});
   }, [evidenceId, canReplay, sanitized]);
+  const harPayload = React.useMemo(() => {
+    if (!ev || sanitized || ev.method !== "HAR") return null;
+    try {
+      const body = (ev.response as { body?: unknown } | null)?.body;
+      const parsed = typeof body === "string" ? JSON.parse(body) : body;
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch { return null; }
+  }, [ev, sanitized]);
+
   const startReplay = async () => {
     setBusy(true); setReplayError("");
     try {
@@ -84,7 +94,8 @@ export default function EvidenceViewer({ evidenceId, onClose, sanitized = false,
           {replay.result_evidence_id ? <div style={{ marginTop: 8 }}><Button variant="ghost" className="btn-sm" onClick={() => { window.location.href = `/traffic?evidence=${replay.result_evidence_id}`; }}>Open replay evidence</Button></div> : null}
         </div>
       ) : null}
-      {!sanitized ? <><div><h3>Request</h3><JsonBlock value={ev.request} maxHeight={320} /></div><div><h3>Response</h3><JsonBlock value={ev.response} maxHeight={420} /></div></> : null}
+      {harPayload ? <HarViewer payload={harPayload} /> : null}
+      {!sanitized && !harPayload ? <><div><h3>Request</h3><JsonBlock value={ev.request} maxHeight={320} /></div><div><h3>Response</h3><JsonBlock value={ev.response} maxHeight={420} /></div></> : null}
     </div>
   );
 }

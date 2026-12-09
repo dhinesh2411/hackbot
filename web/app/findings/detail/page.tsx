@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { api, downloadFile, errMessage, jsonInit } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useApi, useInterval, useQueryParam } from "@/lib/hooks";
-import type { AttackCatalog, FindingDetail, FindingRetest, Graph, ListResponse, ProcessingNode, Task } from "@/lib/types";
+import type { AttackCatalog, FindingDetail, FindingRetest, Graph, H1SearchResponse, ListResponse, ProcessingNode, Task } from "@/lib/types";
 import EvidenceViewer from "@/components/EvidenceViewer";
 import { JsonBlock } from "@/components/JsonBlock";
 import { Button, Card, EmptyState, ErrorBox, Loading, PageHeader, Pill, StatusPill, fmtTime, truncate } from "@/components/ui";
@@ -74,9 +74,16 @@ export default function FindingDetailPage() {
   const [assigned, setAssigned] = useState("");
   const [techniques, setTechniques] = useState("");
   const [notes, setNotes] = useState("");
+  const [cvssVector, setCvssVector] = useState("");
+  const [cvssScore, setCvssScore] = useState("");
+  const [vrt, setVrt] = useState("");
+  const [cwe, setCwe] = useState("");
+  const [remediation, setRemediation] = useState("");
   const [verify, setVerify] = useState<any>(null);
   const [verifyError, setVerifyError] = useState("");
   const [verifyBusy, setVerifyBusy] = useState(false);
+  const [h1, setH1] = useState<H1SearchResponse | null>(null);
+  const [h1Busy, setH1Busy] = useState(false);
 
   useEffect(() => { if (role === "blue") setSanitized(true); }, [role]);
   useEffect(() => {
@@ -84,6 +91,9 @@ export default function FindingDetailPage() {
     setStatus(finding.data.status); setSeverity(finding.data.severity);
     setDetected(finding.data.detected || "unknown"); setAssigned(finding.data.assigned_to || "");
     setTechniques((finding.data.technique_ids || []).join(", ")); setNotes(finding.data.incident_notes || "");
+    setCvssVector(finding.data.cvss_vector || "");
+    setCvssScore(finding.data.cvss_score === null || finding.data.cvss_score === undefined ? "" : String(finding.data.cvss_score));
+    setVrt(finding.data.vrt || ""); setCwe(finding.data.cwe || ""); setRemediation(finding.data.remediation || "");
   }, [finding.data]);
   const anyRunning = (retests.data?.items || []).some(r => r.status === "running");
   useInterval(() => { retests.refresh(); finding.refresh(); }, 2500, anyRunning);
@@ -106,6 +116,8 @@ export default function FindingDetailPage() {
         body.status = status; body.severity = severity; body.detected = detected;
         body.assigned_to = assigned; body.incident_notes = notes;
         body.technique_ids = techniques.split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
+        body.cvss_vector = cvssVector; body.cvss_score = cvssScore === "" ? null : Number(cvssScore);
+        body.vrt = vrt; body.cwe = cwe; body.remediation = remediation;
       } else if (canDfir) body.incident_notes = notes;
       else if (canBlue) body.detected = detected;
       else if (canPatch) { if (status !== finding.data?.status) body.status = status; body.assigned_to = assigned; }
@@ -113,6 +125,14 @@ export default function FindingDetailPage() {
       finding.refresh();
     } catch (e) { setError(errMessage(e)); }
     finally { setBusy(false); }
+  };
+
+  const searchH1 = async () => {
+    if (!finding.data) return;
+    setH1Busy(true);
+    try { setH1(await api<H1SearchResponse>(`/api/h1/search?q=${encodeURIComponent(finding.data.title)}&limit=5`)); }
+    catch { setH1({ enabled: false, query: finding.data.title, items: [] }); }
+    finally { setH1Busy(false); }
   };
 
   const verifyFinding = async () => {
@@ -158,6 +178,7 @@ export default function FindingDetailPage() {
         <div><span className="muted small">STATUS</span><div><StatusPill status={f.status} /></div></div>
         <div><span className="muted small">SEVERITY</span><div><Pill tone={f.severity}>{f.severity}</Pill></div></div>
         <div><span className="muted small">DETECTED</span><div><Pill tone={f.detected === "yes" ? "ok" : f.detected === "no" ? "bad" : "muted"}>{f.detected || "unknown"}</Pill></div></div>
+        <div><span className="muted small">CVSS</span><div>{f.cvss_score !== null && f.cvss_score !== undefined ? <Pill tone={f.cvss_score >= 9 ? "bad" : f.cvss_score >= 7 ? "warn" : "muted"}>{f.cvss_score.toFixed(1)}</Pill> : <span className="muted">—</span>}</div></div>
         <div><span className="muted small">PROOF</span><div>{f.evidence_id ? <Pill tone="ok">evidence attached</Pill> : <Pill tone="bad">no evidence</Pill>}</div></div>
       </div>
       <div className="grid grid-2">
@@ -170,6 +191,11 @@ export default function FindingDetailPage() {
               <label className="field"><span>Detected</span><select value={detected} onChange={e => setDetected(e.target.value)}>{["unknown", "yes", "no"].map(s => <option key={s} value={s}>{s}</option>)}</select></label>
               <label className="field"><span>Assigned to</span><input value={assigned} onChange={e => setAssigned(e.target.value)} /></label>
               <label className="field"><span>ATT&CK technique IDs</span><input value={techniques} onChange={e => setTechniques(e.target.value)} placeholder="T1190, T1078" /></label>
+              <label className="field"><span>CVSS 4.0 score</span><input type="number" min={0} max={10} step="0.1" value={cvssScore} onChange={e => setCvssScore(e.target.value)} /></label>
+              <label className="field"><span>CVSS vector</span><input value={cvssVector} onChange={e => setCvssVector(e.target.value)} placeholder="CVSS:4.0/AV:N/..." /></label>
+              <label className="field"><span>VRT</span><input value={vrt} onChange={e => setVrt(e.target.value)} placeholder="Cross-Site Scripting (XSS)" /></label>
+              <label className="field"><span>CWE</span><input value={cwe} onChange={e => setCwe(e.target.value)} placeholder="CWE-79" /></label>
+              <label className="field" style={{ gridColumn: "1 / -1" }}><span>Remediation</span><textarea rows={3} value={remediation} onChange={e => setRemediation(e.target.value)} /></label>
             </div>
           ) : null}
           {canDfir ? <label className="field"><span>Incident notes (DFIR)</span><textarea rows={5} value={notes} onChange={e => setNotes(e.target.value)} /></label> : null}
@@ -194,6 +220,22 @@ export default function FindingDetailPage() {
           <div className="muted small" style={{ marginTop: 14 }}>ATT&CK</div>
           <div className="row">{(f.technique_ids || []).length ? f.technique_ids.map(id => <Pill key={id} tone="info">{id} {techMap.get(id)?.name || ""}</Pill>) : <span className="muted">untagged</span>}</div>
           {!isSanitized ? <><div className="muted small" style={{ marginTop: 14 }}>POC</div><JsonBlock value={f.poc} maxHeight={300} /></> : <div className="notice" style={{ marginTop: 12 }}>Sanitized view: raw exploit payload/commands hidden. Target/technique/outcome remain.</div>}
+        </Card>
+        <Card>
+          <h2>Duplicate pre-check</h2>
+          <p className="muted small">Search the local HackerOne disclosed-report database for similar reports before/after reporting.</p>
+          <div className="row"><Button variant="ghost" onClick={searchH1} disabled={h1Busy}>{h1Busy ? "Searching…" : "Search h1.db"}</Button>{h1 && !h1.enabled ? <span className="muted small">h1.db not mounted (set HACKBOT_H1_DB + the h1 Compose overlay).</span> : null}</div>
+          {h1 && h1.enabled ? (h1.items.length === 0 ? <p className="muted small">No similar disclosed reports.</p> : (
+            <div className="stack" style={{ gap: 8, marginTop: 8 }}>
+              {h1.items.map(r => (
+                <div key={r.id}>
+                  <div className="row"><Pill tone={r.severity || "muted"}>{r.severity || "?"}</Pill><a href={r.url} target="_blank" rel="noreferrer">{r.title}</a></div>
+                  <div className="muted small">{r.program || "?"} · {r.weakness || "?"}</div>
+                  <div className="muted small" style={{ overflowWrap: "anywhere" }}>{truncate(r.snippet, 260)}</div>
+                </div>
+              ))}
+            </div>
+          )) : null}
         </Card>
         <Card>
           <h2>Exploration chain</h2>

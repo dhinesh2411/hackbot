@@ -28,3 +28,6 @@ browser-bridge/node_modules/
 .vscode/
 
 *.tsbuildinfo
+
+# local backups
+/backups/

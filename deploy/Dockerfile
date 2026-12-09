@@ -27,9 +27,13 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
 FROM debian:bookworm-slim
 # nikto/seclists are not packaged in Debian bookworm (Kali-only), so both are
 # fetched at build time from pinned upstream snapshots (sha256-verified below).
+# arjun has no Debian package; Debian's pip is PEP 668 "externally managed",
+# hence --break-system-packages (throwaway image, no distro Python deps).
+# testssl.sh needs hexdump (bsdextrautils), ps (procps) and dig (dnsutils).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates bash curl jq git \
-      python3 python3-pip sqlmap whatweb ffuf gobuster \
+      python3 python3-pip sqlmap whatweb ffuf gobuster openssl \
+      bsdextrautils procps dnsutils \
       perl libio-socket-ssl-perl libnet-ssleay-perl \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /usr/share/seclists/Discovery/Web-Content \
@@ -45,6 +49,13 @@ RUN apt-get update \
  && tar -xzf /tmp/nikto.tar.gz -C /opt/nikto --strip-components=1 \
  && ln -s /opt/nikto/program/nikto.pl /usr/local/bin/nikto \
  && rm -f /tmp/nikto.tar.gz \
+ && pip3 install --no-cache-dir --break-system-packages arjun \
+ && git clone --depth 1 https://github.com/commixproject/commix.git /opt/commix \
+ && ln -s /opt/commix/commix.py /usr/local/bin/commix \
+ && git clone --depth 1 https://github.com/drwetter/testssl.sh.git /opt/testssl \
+ && ln -s /opt/testssl/testssl.sh /usr/local/bin/testssl.sh \
+ && ln -sfn /usr/share/seclists /usr/share/wordlists \
+ && ln -sf /usr/bin/python3 /usr/local/bin/python \
  && useradd --uid 1000 --create-home --shell /bin/bash hackbot \
  && mkdir -p /home/hackbot/.local/share /home/hackbot/.local/state /home/hackbot/.config /home/hackbot/.cache \
  && chown -R hackbot:hackbot /home/hackbot

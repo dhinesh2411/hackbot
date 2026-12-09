@@ -19,7 +19,7 @@ TOKEN=$(curl -s -X POST localhost:8080/api/auth/login \
 
 Failed logins are limited to 10 per client IP per 5 minutes (HTTP 429).
 
-`GET /api/healthz` and `GET /api/version` are public. Everything else is not.
+`GET /api/healthz` and `GET /api/version` are public. `/oob/{token}` is public by design (the token is the capability); it accepts any method and sub-path. Everything else is not.
 For SSE only, browsers may pass `?access_token=<jwt>` because `EventSource`
 cannot set headers. The access log records the path, not the query string; still,
 use TLS and short-lived tokens in production.
@@ -60,6 +60,8 @@ Pagination: `limit` 1–500 (default 100), `offset` ≥ 0.
 | GET | `/api/me` | Current JWT user |
 | GET | `/api/healthz` | DB ping; 503 when degraded |
 | GET | `/api/version` | Build version + Go runtime |
+| GET | `/api/metrics` | Prometheus text; aggregate counters only |
+| GET | `/api/h1/search` | Local h1.db search: `q`, `limit` (1-20); `enabled=false` when not mounted |
 
 ## Engagements, assets, scope
 
@@ -163,7 +165,8 @@ executing anything.
 ```
 
 The opencode plugin calls this as `hackbot_http_request` /
-`hackbot_run_command` / `hackbot_record_finding` / `hackbot_submit_*`. Internal
+`hackbot_run_command` / `hackbot_record_finding` / `hackbot_list_findings` /
+`hackbot_submit_*`. Internal
 (non-network) tools are auto-approved by the seeded
 `auto-approve-hackbot-internal` rule; their payloads are not treated as scope
 targets. Built-in opencode tools are denied by the agent permissions.
@@ -243,7 +246,11 @@ curl -N "localhost:8080/api/approvals/stream?access_token=$TOKEN"
 | POST | `/api/findings/bulk-status` | `{ids:[uuid…],status}` (max 500) |
 | POST/GET | `/api/evidence` / `/api/evidence/{id}` | Raw request/response + SHA-256 |
 | GET | `/api/tasks/{id}/report.md` | `?download=1` sets attachment |
-| GET | `/api/tasks/{id}/report.pdf` | 501 (phase 2) |
+| GET | `/api/tasks/{id}/report.pdf` | PDF export (summary + CVSS/VRT/CWE/remediation) |
+| GET | `/api/tasks/{id}/report.sarif` | SARIF 2.1.0 export |
+| POST | `/api/tasks/{id}/oob` | Mint an OOB callback token `{label?,ttl_hours?}` |
+| GET | `/api/tasks/{id}/oob` | Tokens + recent hits |
+| POST | `/api/tasks/{id}/oob/hits/{hitID}/evidence` | Convert a hit into evidence |
 
 Create evidence first, then reference it:
 
@@ -393,7 +400,8 @@ the existing graph. Stop ends `cancelled`.
 | GET | `/api/engagements/{id}/report.md` | Standalone engagement report; `?download=1` |
 | GET | `/api/tasks/{id}/graph` | Exploration graph (existing) |
 | GET | `/api/tasks/{id}/report.md` | Per-task report incl. chain; `?download=1` |
-| GET | `/api/tasks/{id}/report.pdf` | 501 (Markdown-only phase) |
+| GET | `/api/tasks/{id}/report.pdf` | PDF export |
+| GET | `/api/tasks/{id}/report.sarif` | SARIF 2.1.0 export |
 
 ### Traffic / replay
 

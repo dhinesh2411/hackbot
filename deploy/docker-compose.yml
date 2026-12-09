@@ -32,11 +32,22 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
       args:
-        VERSION: ${HACKBOT_VERSION:-2.2.0}
+        VERSION: ${HACKBOT_VERSION:-2.3.0}
     restart: unless-stopped
+    # Hackbot is PID 1 and kills opencode process groups on task completion.
+    # The orphaned grandchildren reparent to PID 1; without an init they stay
+    # as zombies (<defunct>) for the life of the container. Docker's init
+    # (tini) reaps them.
+    init: true
     depends_on:
       postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     ports:
       - "${HACKBOT_PORT:-8080}:8080"
     env_file:
@@ -50,6 +61,9 @@ services:
       HOME: /home/hackbot
       PATH: /opt/hackbot-tools:/usr/local/bin:/usr/bin:/bin
       HACKBOT_SKILLS_DIRS: /skills
+      # Optional local disclosed-report DB (mounted read-only by
+      # deploy/docker-compose.h1.yml). Search is disabled when absent.
+      HACKBOT_H1_DB: ${HACKBOT_H1_DB:-/h1-brain/data/h1.db}
     volumes:
       # Host-backed (UNC) binds: opencode binary, config, skills, Go tools and
       # nuclei templates are read-mostly and stay live from the host.

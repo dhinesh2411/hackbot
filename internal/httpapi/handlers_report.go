@@ -116,8 +116,68 @@ func (s *Server) reportMarkdown(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) reportPDF(w http.ResponseWriter, r *http.Request) {
-	writeErr(w, http.StatusNotImplemented, "pdf_not_implemented",
-		"PDF export is deferred to phase 2; use /api/tasks/{id}/report.md", nil)
+	taskID, ok := parseUUIDParam(w, r, "id")
+	if !ok {
+		return
+	}
+	task, err := s.store.GetTask(r.Context(), taskID)
+	if err != nil {
+		s.storeErr(w, err, "task")
+		return
+	}
+	eng, err := s.store.GetEngagement(r.Context(), task.EngagementID)
+	if err != nil {
+		s.storeErr(w, err, "engagement")
+		return
+	}
+	findings, err := s.store.ListFindingsWithEvidence(r.Context(), taskID)
+	if err != nil {
+		s.storeErr(w, err, "findings")
+		return
+	}
+	lines := []string{
+		"Hackbot Report - " + eng.Name,
+		"Task: " + task.Goal,
+		"Status: " + task.Status,
+		"Created: " + task.CreatedAt.UTC().Format(time.RFC3339),
+		fmt.Sprintf("Findings: %d", len(findings)),
+		"",
+	}
+	for i, f := range findings {
+		lines = append(lines, fmt.Sprintf("%d. [%s] %s", i+1, strings.ToUpper(f.Severity), f.Title))
+		lines = append(lines, "   Status: "+f.Status)
+		if f.VerificationStatus != "" && f.VerificationStatus != "unverified" {
+			lines = append(lines, "   Verification: "+f.VerificationStatus+" "+f.VerificationReason)
+		}
+		if f.Fingerprint != "" {
+			lines = append(lines, "   Fingerprint: "+f.Fingerprint)
+		}
+		if f.CVSSScore != nil || f.CVSSVector != "" {
+			score := ""
+			if f.CVSSScore != nil {
+				score = fmt.Sprintf("%.1f", *f.CVSSScore)
+			}
+			lines = append(lines, "   CVSS: "+score+" "+f.CVSSVector)
+		}
+		if f.VRT != "" {
+			lines = append(lines, "   VRT: "+f.VRT)
+		}
+		if f.CWE != "" {
+			lines = append(lines, "   CWE: "+f.CWE)
+		}
+		if f.Remediation != "" {
+			lines = append(lines, "   Remediation: "+f.Remediation)
+		}
+		if f.Evidence != nil {
+			lines = append(lines, "   Evidence: "+f.Evidence.Method+" "+redactURLString(f.Evidence.URL))
+		}
+		lines = append(lines, "")
+	}
+	body := simplePDF(lines)
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="hackbot-task-%s.pdf"`, taskID))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
 }
 
 func fencedJSON(raw json.RawMessage, limit int) string {
@@ -146,9 +206,8 @@ func orNone(s string) string {
 	return s
 }
 
-// appendFindingContext adds the principal and endpoint derived from evidence.
-// Verification status is intentionally deferred until the finding model carries
-// the verification columns.
+// appendFindingContext adds verification, fingerprint, principal and endpoint
+// context derived from the finding and its evidence.
 func (s *Server) appendFindingContext(b *strings.Builder, f model.FindingDetail) {
 	if f.VerificationStatus != "" && f.VerificationStatus != "unverified" {
 		fmt.Fprintf(b, "- Verification: %s", f.VerificationStatus)
@@ -159,6 +218,22 @@ func (s *Server) appendFindingContext(b *strings.Builder, f model.FindingDetail)
 	}
 	if f.Fingerprint != "" {
 		fmt.Fprintf(b, "- Fingerprint: `%s`\n", f.Fingerprint)
+	}
+	if f.CVSSScore != nil || f.CVSSVector != "" {
+		score := ""
+		if f.CVSSScore != nil {
+			score = fmt.Sprintf("%.1f", *f.CVSSScore)
+		}
+		fmt.Fprintf(b, "- CVSS: %s %s\n", orNone(score), orNone(f.CVSSVector))
+	}
+	if f.VRT != "" {
+		fmt.Fprintf(b, "- VRT: %s\n", f.VRT)
+	}
+	if f.CWE != "" {
+		fmt.Fprintf(b, "- CWE: %s\n", f.CWE)
+	}
+	if f.Remediation != "" {
+		fmt.Fprintf(b, "- Remediation: %s\n", f.Remediation)
 	}
 	if f.PrincipalID != nil {
 		if p, err := s.store.GetPrincipal(context.Background(), *f.PrincipalID); err == nil {

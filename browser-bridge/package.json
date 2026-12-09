@@ -3,6 +3,11 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "test:ui": "node ui_smoke.mjs"
+  },
   "dependencies": {
     "playwright-core": "^1.55.0"
   }

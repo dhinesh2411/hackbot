@@ -125,5 +125,17 @@ func assetTags(ctx context.Context, st *store.Store, eng uuid.UUID) []string {
 	for _, a := range assets {
 		out = append(out, strings.ToLower(a.Type))
 	}
+	endpoints, err := st.ListEndpoints(ctx, eng)
+	if err == nil {
+		for _, ep := range endpoints {
+			for _, tech := range strings.FieldsFunc(strings.ToLower(ep.DetectedTech), func(r rune) bool {
+				return r == ',' || r == ';' || r == ' ' || r == '|'
+			}) {
+				if tech != "" {
+					out = append(out, tech)
+				}
+			}
+		}
+	}
 	return out
 }

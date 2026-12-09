@@ -309,6 +309,32 @@ type Evidence struct {
 	CapturedAt  time.Time       `json:"captured_at"`
 }
 
+// OOBToken is a per-task out-of-band callback token.
+type OOBToken struct {
+	ID        uuid.UUID  `json:"id"`
+	TaskID    uuid.UUID  `json:"task_id"`
+	Token     string     `json:"token,omitempty"`
+	URL       string     `json:"url,omitempty"`
+	Label     string     `json:"label"`
+	Hits      int64      `json:"hits"`
+	ExpiresAt *time.Time `json:"expires_at"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
+// OOBHit is one callback received for an OOBToken.
+type OOBHit struct {
+	ID         uuid.UUID       `json:"id"`
+	TokenID    uuid.UUID       `json:"token_id"`
+	Token      string          `json:"token,omitempty"`
+	Method     string          `json:"method"`
+	Path       string          `json:"path"`
+	Query      string          `json:"query"`
+	Headers    json.RawMessage `json:"headers"`
+	Body       string          `json:"body"`
+	RemoteAddr string          `json:"remote_addr"`
+	CreatedAt  time.Time       `json:"created_at"`
+}
+
 type Finding struct {
 	ID                 uuid.UUID       `json:"id"`
 	TaskID             uuid.UUID       `json:"task_id"`
@@ -324,6 +350,11 @@ type Finding struct {
 	Endpoint           string          `json:"endpoint,omitempty"`
 	Method             string          `json:"method,omitempty"`
 	Path               string          `json:"path,omitempty"`
+	CVSSVector         string          `json:"cvss_vector,omitempty"`
+	CVSSScore          *float64        `json:"cvss_score,omitempty"`
+	VRT                string          `json:"vrt,omitempty"`
+	CWE                string          `json:"cwe,omitempty"`
+	Remediation        string          `json:"remediation,omitempty"`
 	Status             string          `json:"status"`
 	TechniqueIDs       json.RawMessage `json:"technique_ids"`
 	IncidentNotes      string          `json:"incident_notes"`

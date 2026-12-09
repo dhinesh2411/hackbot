@@ -5,7 +5,7 @@ import { api, downloadFile, errMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useApi, useInterval, useQueryParam, useSSE } from "@/lib/hooks";
 import type {
-  Campaign, Graph, ListResponse, Session, TaskDetail, TaskMessage, ToolCall, UsageResponse,
+  Campaign, Graph, ListResponse, Session, TaskDetail, TaskMessage, ToolCall, UsageResponse, OOBToken, OOBHit,
 } from "@/lib/types";
 import GraphCanvas from "@/components/GraphCanvas";
 import SessionTree from "@/components/SessionTree";
@@ -61,6 +61,7 @@ export default function TaskDetailPage() {
   const messages = useApi<ListResponse<TaskMessage>>(id ? `/api/tasks/${id}/messages?limit=200&_=${tick}` : null);
   const usage = useApi<UsageResponse>(id ? `/api/tasks/${id}/usage?_=${tick}` : null);
   const graph = useApi<Graph>(id ? `/api/tasks/${id}/graph?_=${tick}` : null);
+  const oob = useApi<{ tokens: OOBToken[]; hits: OOBHit[] }>(id && canNote ? `/api/tasks/${id}/oob?_=${tick}` : null);
   const pending = useApi<ListResponse<{ id: string }>>(id ? `/api/approvals?status=pending&task_id=${id}&limit=100&_=${tick}` : null);
   const campaigns = useApi<ListResponse<Campaign>>("/api/campaigns?limit=100");
   const [notes, setNotes] = useState("");
@@ -235,6 +236,39 @@ export default function TaskDetailPage() {
               <a className="btn btn-ghost btn-sm" href={`/approvals`}>Approvals {pending.data?.items.length ? `(${pending.data.items.length})` : ""}</a>
             </div>
           </Card>
+
+          {canNote ? (
+            <Card>
+              <div className="row">
+                <h2 style={{ margin: 0 }}>Out-of-band callbacks</h2>
+                <div className="spacer" />
+                <span className="muted small">{(oob.data?.tokens || []).length} token(s) · {(oob.data?.hits || []).length} hit(s)</span>
+              </div>
+              <p className="help">HTTP-only callback collector. Workers mint a URL with <span className="mono">hackbot_oob</span> action=new and hand it to a blind SSRF/XXE/RCE target; hits appear here. Use action=evidence with a hit id to attach it to a finding.</p>
+              {(oob.data?.tokens || []).length === 0 ? <p className="muted small">No callback tokens yet.</p> : (
+                <div className="stack" style={{ gap: 6 }}>
+                  {(oob.data?.tokens || []).map(t => (
+                    <div className="row" key={t.id} style={{ gap: 8 }}>
+                      <Pill tone={t.hits > 0 ? "ok" : "muted"}>{t.hits} hit(s)</Pill>
+                      <span className="mono small" style={{ overflowWrap: "anywhere" }}>{t.url}</span>
+                      <span className="muted small">{t.label || "unlabelled"} · expires {t.expires_at ? fmtTime(t.expires_at) : "never"}</span>
+                      <div className="spacer" />
+                      <Button variant="ghost" className="btn-sm" onClick={() => navigator.clipboard?.writeText(t.url)}>copy</Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {(oob.data?.hits || []).length > 0 ? (
+                <div className="stack" style={{ gap: 6, marginTop: 10 }}>
+                  {(oob.data?.hits || []).slice(0, 20).map(h => (
+                    <div key={h.id} className="muted small" style={{ overflowWrap: "anywhere" }}>
+                      <span className="mono">{fmtTime(h.created_at)}</span> · {h.method} <span className="mono">{h.path}{h.query ? "?" + h.query : ""}</span> · from {h.remote_addr || "?"} · {truncate(h.body || "(empty)", 200)}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </Card>
+          ) : null}
 
           <Tabs active={tab} onChange={setTab} tabs={[
             { id: "sessions", label: "Sessions & tool calls", count: sessions.data?.items.length },

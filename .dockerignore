@@ -10,3 +10,7 @@ web/out
 
 .env
 .env.*
+backups
+*.dump
+*.dump.sha256
+*.tar.gz

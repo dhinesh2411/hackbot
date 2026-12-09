@@ -31,6 +31,11 @@ type findingCreateRequest struct {
 	IncidentNotes      string          `json:"incident_notes"`
 	Detected           string          `json:"detected"`
 	AssignedTo         string          `json:"assigned_to"`
+	CVSSVector         string          `json:"cvss_vector"`
+	CVSSScore          *float64        `json:"cvss_score"`
+	VRT                string          `json:"vrt"`
+	CWE                string          `json:"cwe"`
+	Remediation        string          `json:"remediation"`
 }
 
 type findingUpdateRequest struct {
@@ -43,6 +48,11 @@ type findingUpdateRequest struct {
 	IncidentNotes *string          `json:"incident_notes"`
 	Detected      *string          `json:"detected"`
 	AssignedTo    *string          `json:"assigned_to"`
+	CVSSVector    *string          `json:"cvss_vector"`
+	CVSSScore     *float64         `json:"cvss_score"`
+	VRT           *string          `json:"vrt"`
+	CWE           *string          `json:"cwe"`
+	Remediation   *string          `json:"remediation"`
 }
 
 func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +92,18 @@ func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.IncidentNotes) > 20000 || len(req.AssignedTo) > 120 {
 		writeValidation(w, "incident_notes/assigned_to too long")
+		return
+	}
+	req.CVSSVector = strings.TrimSpace(req.CVSSVector)
+	req.VRT = strings.TrimSpace(req.VRT)
+	req.CWE = strings.TrimSpace(req.CWE)
+	req.Remediation = strings.TrimSpace(req.Remediation)
+	if len(req.CVSSVector) > 200 || len(req.VRT) > 120 || len(req.CWE) > 40 || len(req.Remediation) > 10000 {
+		writeValidation(w, "cvss_vector/vrt/cwe/remediation too long")
+		return
+	}
+	if req.CVSSScore != nil && (*req.CVSSScore < 0 || *req.CVSSScore > 10) {
+		writeValidation(w, "cvss_score must be 0-10")
 		return
 	}
 	if req.TechniqueIDs != nil {
@@ -145,6 +167,7 @@ func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
 		PoC: req.PoC, EvidenceID: req.EvidenceID, PrincipalID: principalID, Status: req.Status,
 		TechniqueIDs: req.TechniqueIDs, IncidentNotes: req.IncidentNotes,
 		Detected: req.Detected, AssignedTo: strings.TrimSpace(req.AssignedTo),
+		CVSSVector: req.CVSSVector, CVSSScore: req.CVSSScore, VRT: req.VRT, CWE: req.CWE, Remediation: req.Remediation,
 	})
 	if err != nil {
 		s.storeErr(w, err, "finding")
@@ -231,28 +254,32 @@ func (s *Server) updateFinding(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Title == nil && req.Severity == nil && req.PoC == nil && req.EvidenceID == nil &&
 		req.Status == nil && req.TechniqueIDs == nil && req.IncidentNotes == nil &&
-		req.Detected == nil && req.AssignedTo == nil {
+		req.Detected == nil && req.AssignedTo == nil && req.CVSSVector == nil &&
+		req.CVSSScore == nil && req.VRT == nil && req.CWE == nil && req.Remediation == nil {
 		writeValidation(w, "provide at least one field")
 		return
 	}
 	role := roleFrom(r.Context())
 	if role == "dfir" {
 		if req.Title != nil || req.Severity != nil || req.PoC != nil || req.EvidenceID != nil ||
-			req.Status != nil || req.TechniqueIDs != nil || req.Detected != nil || req.AssignedTo != nil {
+			req.Status != nil || req.TechniqueIDs != nil || req.Detected != nil || req.AssignedTo != nil ||
+			req.CVSSVector != nil || req.CVSSScore != nil || req.VRT != nil || req.CWE != nil || req.Remediation != nil {
 			writeErr(w, http.StatusForbidden, "forbidden", "dfir may only edit incident_notes", nil)
 			return
 		}
 	}
 	if role == "blue" {
 		if req.Title != nil || req.Severity != nil || req.PoC != nil || req.EvidenceID != nil ||
-			req.Status != nil || req.TechniqueIDs != nil || req.IncidentNotes != nil || req.AssignedTo != nil {
+			req.Status != nil || req.TechniqueIDs != nil || req.IncidentNotes != nil || req.AssignedTo != nil ||
+			req.CVSSVector != nil || req.CVSSScore != nil || req.VRT != nil || req.CWE != nil || req.Remediation != nil {
 			writeErr(w, http.StatusForbidden, "forbidden", "blue may only set detected", nil)
 			return
 		}
 	}
 	if role == "patch" {
 		if req.Title != nil || req.Severity != nil || req.PoC != nil || req.EvidenceID != nil ||
-			req.TechniqueIDs != nil || req.IncidentNotes != nil || req.Detected != nil {
+			req.TechniqueIDs != nil || req.IncidentNotes != nil || req.Detected != nil ||
+			req.CVSSVector != nil || req.CVSSScore != nil || req.VRT != nil || req.CWE != nil || req.Remediation != nil {
 			writeErr(w, http.StatusForbidden, "forbidden", "patch may only edit status and assigned_to", nil)
 			return
 		}
@@ -313,10 +340,31 @@ func (s *Server) updateFinding(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	trimString := func(p *string, max int, name string) bool {
+		if p == nil {
+			return true
+		}
+		v := strings.TrimSpace(*p)
+		if len(v) > max {
+			writeValidation(w, name+" too long")
+			return false
+		}
+		*p = v
+		return true
+	}
+	if !trimString(req.CVSSVector, 200, "cvss_vector") || !trimString(req.VRT, 120, "vrt") ||
+		!trimString(req.CWE, 40, "cwe") || !trimString(req.Remediation, 10000, "remediation") {
+		return
+	}
+	if req.CVSSScore != nil && (*req.CVSSScore < 0 || *req.CVSSScore > 10) {
+		writeValidation(w, "cvss_score must be 0-10")
+		return
+	}
 	f, err := s.store.UpdateFinding(r.Context(), id, store.FindingUpdate{
 		Title: req.Title, Severity: req.Severity, PoC: req.PoC,
 		EvidenceID: req.EvidenceID, Status: req.Status, TechniqueIDs: req.TechniqueIDs,
 		IncidentNotes: req.IncidentNotes, Detected: req.Detected, AssignedTo: req.AssignedTo,
+		CVSSVector: req.CVSSVector, CVSSScore: req.CVSSScore, VRT: req.VRT, CWE: req.CWE, Remediation: req.Remediation,
 	})
 	if err != nil {
 		s.storeErr(w, err, "finding")
