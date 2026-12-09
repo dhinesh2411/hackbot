@@ -16,12 +16,40 @@ cd /tmp/opencode/hackbot
 #   # after UI changes: make build (runs npm ci/build then go build)
 ```
 
-**Docker vs tasks:** the compose stack bind-mounts the host opencode binary and
-its native auth/data directories (`HACKBOT_HOST_HOME`, default `/home/kali`) into
-the Debian runtime and sets `HACKBOT_OPENCODE_BIN=/usr/local/bin/opencode`. Real
-tasks therefore work in Docker **when opencode is installed/authenticated on the
-host**. The image itself does not package opencode; for another machine add the
-binary/auth or extend the image. Without the mount, the UI/API/seed still works.
+**Docker vs tasks:** the compose stack mounts the host opencode binary and its
+native config/skills/tools into the Debian runtime and sets
+`HACKBOT_OPENCODE_BIN=/usr/local/bin/opencode`. Real tasks therefore work in
+Docker **when opencode is installed/authenticated on the host**. The image
+itself does not package opencode; for another machine add the binary/auth or
+extend the image. Without the mount, the UI/API/seed still works.
+
+**Docker Desktop WSL mounts (read this before recreating the container):**
+POSIX bind sources (`/home/kali/...`) are mistranslated by Docker Desktop into
+empty root-owned overlay dirs — inside the container they look like
+`overlay on /home/hackbot/.config/opencode type overlay ...` with
+`drwxr-xr-x root root` contents, and opencode dies with
+`PermissionDenied: FileSystem.makeDirectory (.../.local/share/opencode/log)`.
+The same paths via their `\\wsl.localhost\kali-linux\home\kali` UNC form mount
+correctly with host uid/gid preserved, so `deploy/docker-compose.yml` defaults
+every host bind to `${HACKBOT_HOST_UNC:-\\wsl.localhost\kali-linux\home\kali}`
+(binary, `.config/opencode`, `.agents/skills` → `/skills`, `go/bin` →
+`/opt/hackbot-tools`, `nuclei-templates`). Mutable opencode runtime state
+(`.local/share` sqlite DB, `.local/state`, `.cache`) lives in **named volumes**
+instead of a bind — the host opencode keeps the live DB open in the distro and
+two kernels must not share one sqlite file over virtiofs. Seed/resync the
+volumes from the host (sqlite `.backup` snapshot for the DB):
+
+```bash
+./scripts/bootstrap-opencode-volumes.sh          # first run / fill empty volumes
+./scripts/compose.sh stop hackbot                # only before a --force resync
+./scripts/bootstrap-opencode-volumes.sh --force  # wipe + reseed from host
+./scripts/compose.sh up -d
+./scripts/compose.sh exec -T hackbot sh -c '/usr/local/bin/opencode --version'  # expect v2.5.0
+```
+
+Named volumes (and `pgdata`) survive `compose up -d --force-recreate`; copied
+files inside a container do not. Never `docker compose down -v` casually — it
+deletes the Postgres and opencode volumes.
 
 - UI: `http://<host>:8080/` (Next.js static export embedded in the binary).
 - Health: `GET /api/healthz` (DB ping) and the UI **Health** page
@@ -370,9 +398,11 @@ login task/evidence/scope denial, custom MCP UI/test and worker-only config.
   draft, edit it, then save explicitly. It never executes or saves.
 - MCP draft only configures an existing server/command/URL; it never deploys code.
 
-Windows Docker fallback: if the WSL Docker pipe is unavailable, use the Windows
-CLI (`/mnt/c/Program Files/Docker/Docker/resources/bin/docker.exe`). Preserve the
-working container mounts with `--volumes-from` when recreating for env changes.
+Windows Docker fallback: if the WSL Docker pipe is unavailable, `scripts/compose.sh`
+falls back to the Windows CLI (`/mnt/c/Program Files/Docker/Docker/resources/bin/docker.exe`)
+addressing the repo via its `\\wsl.localhost\kali-linux\tmp\opencode\hackbot` UNC path.
+Recreation is safe with the UNC binds + named volumes in `deploy/docker-compose.yml`
+(see section 1) — no `--volumes-from` preservation needed.
 
 ## 14. Phase 8a browser/shell guard
 
@@ -385,3 +415,64 @@ working container mounts with `--volumes-from` when recreating for env changes.
   `python3 poc.py`, interpreter commands, shell metacharacters and script files
   wait for a human. Parsed simple in-scope commands still follow the normal
   full-auto path.
+
+## Migration 0018 deployment runbook
+
+> **Status 2026-12-09:** migration 0018 is applied; live Hackbot is 2.2.0 and
+> passed the 32-check smoke. The Docker Desktop WSL bind-mount failure seen
+> during the deploy (POSIX `/home/kali/...` sources arriving as empty
+> root-owned overlays) is fixed by mounting the host paths via their
+> `\\wsl.localhost\kali-linux\home\kali` UNC form, with mutable opencode state
+> in named volumes seeded by `scripts/bootstrap-opencode-volumes.sh` — see
+> section 1. The procedure below remains the rollback/deploy reference.
+
+The new binary expects the Phase 8e schema. **Do not deploy it against the
+live 0017 schema.** Until this runbook is intentionally executed, keep 0018
+unapplied.
+
+### Preconditions
+
+- A maintenance window and operator approval to deploy.
+- A tested backup location with enough free space.
+- The old 2.1.1 binary/image retained for rollback.
+- `pg_dump` and `psql` access to the production database.
+
+### Deploy
+
+1. **Back up the database**
+   ```sh
+   pg_dump "$HACKBOT_DATABASE_URL" --format=custom --file=hackbot-pre-0018.dump
+   ```
+2. **Stop the application**
+   - Stop the running Hackbot container/service. Do not stop PostgreSQL.
+3. **Apply migration 0018**
+   - Preferred: boot the new binary with migrations enabled
+     (`-no-migrate=false`) once, then stop it; or run the migration runner
+     explicitly against the same database. Do not start normal task traffic
+     until the migration succeeds.
+4. **Verify the schema**
+   ```sh
+   psql "$HACKBOT_DATABASE_URL" -tAc \
+     "select version from schema_migrations order by version desc limit 1;"
+   ```
+   The latest value must be `0018_phase8e_auth_sessions.sql`.
+5. **Start/deploy the new binary**
+   - Start the service and confirm `/api/healthz` and `/api/version`.
+6. **Smoke**
+   - Log in, load an engagement, list principals, and exercise a principal
+     session/event read. Do not treat the deployment as complete until the smoke
+     checks pass.
+7. **Rollback**
+   - Stop the new service.
+   - Restore the dump:
+     ```sh
+     pg_restore --clean --if-exists --dbname="$HACKBOT_DATABASE_URL" \
+       hackbot-pre-0018.dump
+     ```
+   - Redeploy the old 2.1.1 binary.
+   - Verify `/api/version` and the previous schema_migrations head.
+
+### Notes
+
+- 0018 is intentionally not applied by this repository change.
+- Never run the new binary before step 3 completes.

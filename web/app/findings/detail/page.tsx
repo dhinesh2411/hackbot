@@ -74,6 +74,9 @@ export default function FindingDetailPage() {
   const [assigned, setAssigned] = useState("");
   const [techniques, setTechniques] = useState("");
   const [notes, setNotes] = useState("");
+  const [verify, setVerify] = useState<any>(null);
+  const [verifyError, setVerifyError] = useState("");
+  const [verifyBusy, setVerifyBusy] = useState(false);
 
   useEffect(() => { if (role === "blue") setSanitized(true); }, [role]);
   useEffect(() => {
@@ -112,6 +115,13 @@ export default function FindingDetailPage() {
     finally { setBusy(false); }
   };
 
+  const verifyFinding = async () => {
+    if (!id) return;
+    setVerifyBusy(true); setVerifyError(""); setVerify(null);
+    try { setVerify(await api(`/api/findings/${id}/verify`, jsonInit("POST", {}))); }
+    catch (e) { setVerifyError(errMessage(e)); }
+    finally { setVerifyBusy(false); }
+  };
   const retest = async () => {
     if (!id) return;
     setBusy(true); setError("");
@@ -140,6 +150,7 @@ export default function FindingDetailPage() {
         actions={<>
           <label className="checkline"><input type="checkbox" checked={sanitized} onChange={e => { if (role !== "blue") setSanitized(e.target.checked); }} disabled={role === "blue"} /> sanitized view</label>
           {canRetest ? <Button onClick={retest} disabled={busy || (role === "patch" && f.status !== "patched")}>Retest (reporter session)</Button> : null}
+          {(role === "admin" || role === "offense") && f.evidence_id ? <Button variant="ghost" onClick={verifyFinding} disabled={verifyBusy}>{verifyBusy ? "Verifying…" : "Verify 2-of-2"}</Button> : null}
           {role === "admin" || role === "offense" || role === "dfir" ? <Button variant="ghost" onClick={() => downloadFile(`/api/tasks/${f.task_id}/incident-timeline.md?download=1`, `incident-task-${f.task_id}.md`)}>Task incident timeline</Button> : null}
         </>} />
       {error ? <ErrorBox message={error} /> : null}
@@ -192,6 +203,8 @@ export default function FindingDetailPage() {
           </div>
         </Card>
       </div>
+      {verifyError ? <ErrorBox message={verifyError} /> : null}
+      {verify ? <Card><h2>Verification</h2><div className="row"><Pill tone={verify.verification_status === "eligible" ? "ok" : "warn"}>{verify.verification_status}</Pill><span className="muted small">{verify.verification_reason}</span></div>{verify.verification_status === "unverified" ? <div className="notice">Approval required; this attempt does not count toward 2-of-2.</div> : null}{Array.isArray(verify.attempts) ? <div className="table-wrap" style={{marginTop:10}}><table><thead><tr><th>#</th><th>session</th><th>principal</th><th>decision</th><th>status</th><th>raw</th><th>normalized</th><th>similarity</th><th>latency</th><th>evidence</th></tr></thead><tbody>{verify.attempts.map((a:any)=><tr key={a.attempt}><td>{a.attempt}</td><td className="mono small">{a.session_id||"—"}</td><td>{a.target_principal||a.target_principal_id||"—"}</td><td>{a.decision||"—"}</td><td>{a.status??"—"}</td><td className="mono small">{truncate(a.raw_sha256||"—",16)}</td><td className="mono small">{truncate(a.normalized_sha256||"—",16)}</td><td>{a.similarity??"—"}</td><td>{a.latency_ms??"—"}ms</td><td className="mono small">{a.evidence_id||"—"}</td></tr>)}</tbody></table></div>:null}</Card> : null}
       <Card>
         <h2>Evidence</h2>
         {f.evidence_id ? <EvidenceViewer evidenceId={f.evidence_id} sanitized={isSanitized} canReplay={role === "admin" || role === "offense"} /> : <EmptyState title="No evidence attached" hint="High/critical agent findings require evidence; manual findings may omit it." />}

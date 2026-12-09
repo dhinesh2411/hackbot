@@ -5,6 +5,7 @@
 // every action through the scope/approval API before calling this service.
 import { createServer } from "node:http";
 import { chromium } from "playwright-core";
+import { sessionKey } from "./session_key.mjs";
 
 const PORT = Number(process.env.PORT || 19120);
 const TOKEN = process.env.HACKBOT_BROWSER_TOKEN || "";
@@ -57,8 +58,23 @@ async function enforcePageURL(s) {
   }
 }
 
-async function getSession(taskId, sessionId, scope) {
-  const key = taskId + ":" + sessionId;
+async function applyStateToContext(page, rawState) {
+  const state = rawState && typeof rawState === "object" ? rawState : {};
+  if (Array.isArray(state.cookies) && state.cookies.length) await page.context().addCookies(state.cookies);
+  if (state.storage && Array.isArray(state.storage.origins)) {
+    for (const origin of state.storage.origins) {
+      if (!origin || !origin.origin) continue;
+      if (page.url().startsWith(origin.origin)) {
+        await page.evaluate((items) => {
+          for (const it of items || []) localStorage.setItem(it.name, it.value);
+        }, origin.localStorage || []).catch(() => {});
+      }
+    }
+  }
+}
+
+async function getSession(taskId, sessionId, principalId, scope) {
+  const key = sessionKey(taskId, sessionId, principalId);
   let s = sessions.get(key);
   if (s && s.page && !s.page.isClosed()) {
     if (scope && scope.api) s.scope = scope;
@@ -73,7 +89,25 @@ async function getSession(taskId, sessionId, scope) {
   context._hackbotBrowser = browser;
   const page = await context.newPage();
   s = { context, page, console: [], network: [], har: [], ws: [], blocked: [], pending: new Set(),
-        taskId, sessionId, scope: scope || null };
+        taskId, sessionId, principalId: principalId || "", scope: scope || null };
+  // WebSocket handshakes do not pass through context.route, so enforce the
+  // engagement scope on the WebSocketRoute before connecting to the server.
+  // This is installed on the context (not just the page) so popups/new pages
+  // inherit the same scope enforcement. Chromium/Playwright versions without
+  // this API fall back to normal routing.
+  if (typeof context.routeWebSocket === "function") {
+    await context.routeWebSocket(/.*/, async (ws) => {
+      const url = ws.url();
+      const check = await browserScopeCheck(s, url, "websocket", "GET", "websocket");
+      if (!check.allowed) {
+        s.blocked.push({ url, at: new Date().toISOString(), reason: check.reason });
+        if (s.blocked.length > 300) s.blocked.splice(0, s.blocked.length - 300);
+        await ws.close({ code: 1008, reason: "scope" }).catch(() => {});
+        return;
+      }
+      await ws.connectToServer();
+    });
+  }
   // Enforce scope on EVERY request the context makes: initial navigations,
   // redirects, subresources, XHR/fetch, popups and in-page navigation. The
   // action-level gate is only the first line; this is the network-level one.
@@ -155,13 +189,14 @@ createServer(async (req, res) => {
   try { body = JSON.parse(raw || "{}"); } catch { return json(res, 400, { ok: false, error: "invalid json" }); }
   const taskId = String(body.task_id || "");
   const sessionId = String(body.session_id || "");
+  const principalId = String(body.principal_id || "");
   const action = String(body.action || "").toLowerCase();
   if (!taskId || !sessionId) return json(res, 400, { ok: false, error: "task_id and session_id are required" });
   try {
     const scope = body.scope && typeof body.scope === "object"
       ? { api: String(body.scope.api || ""), token: String(body.scope.token || "") }
       : null;
-    const s = await getSession(taskId, sessionId, scope);
+    const s = await getSession(taskId, sessionId, principalId, scope);
     const page = s.page;
     const blockedBefore = s.blocked.length;
     const timeout = Math.max(1000, Math.min(Number(body.timeout_ms) || 30000, 120000));
@@ -180,6 +215,13 @@ createServer(async (req, res) => {
       case "fill":
         await page.locator(String(body.selector || "")).first().fill(String(body.value ?? ""), { timeout });
         break;
+      case "upload": {
+        const buf = Buffer.from(String(body.content_b64 || ""), "base64");
+        await page.locator(String(body.selector || "")).first().setInputFiles({
+          name: String(body.filename || "upload.bin"), mimeType: String(body.mime_type || "application/octet-stream"), buffer: buf,
+        }, { timeout });
+        break;
+      }
       case "wait_for": {
         const selector = String(body.selector || "");
         const text = String(body.text || "");
@@ -212,6 +254,7 @@ createServer(async (req, res) => {
         out.network = s.network.slice(-200);
         break;
       case "login": {
+        await applyStateToContext(page, body.state);
         const steps = Array.isArray(body.steps) ? body.steps : [];
         if (!steps.length) throw new Error("login requires macro steps");
         for (const step of steps) {
@@ -235,23 +278,25 @@ createServer(async (req, res) => {
             throw new Error("unsupported login step " + a);
           }
         }
+        const failureSelector = String(body.failure_selector || "").trim();
+        if (failureSelector) {
+          const failed = await page.locator(failureSelector).first().isVisible().catch(() => false);
+          if (failed) throw new Error("login failure selector is visible");
+        }
+        const successSelector = String(body.success_selector || "").trim();
+        if (successSelector) {
+          await page.locator(successSelector).first().waitFor({ state: "visible", timeout });
+        }
+        const successURLContains = String(body.success_url_contains || "").trim();
+        if (successURLContains && !page.url().includes(successURLContains)) {
+          throw new Error("login success URL does not match");
+        }
         out.state = { cookies: await page.context().cookies(), storage: await page.context().storageState() };
         out.url = page.url();
         break;
       }
       case "use_session": {
-        const state = body.state || {};
-        if (Array.isArray(state.cookies) && state.cookies.length) await page.context().addCookies(state.cookies);
-        if (state.storage && Array.isArray(state.storage.origins)) {
-          for (const origin of state.storage.origins) {
-            if (!origin || !origin.origin) continue;
-            if (page.url().startsWith(origin.origin)) {
-              await page.evaluate((items) => {
-                for (const it of items || []) localStorage.setItem(it.name, it.value);
-              }, origin.localStorage || []).catch(() => {});
-            }
-          }
-        }
+        await applyStateToContext(page, body.state);
         out.ok = true;
         break;
       }
@@ -261,7 +306,7 @@ createServer(async (req, res) => {
         break;
       case "close":
         await s.context.close();
-        sessions.delete(taskId + ":" + sessionId);
+        sessions.delete(sessionKey(taskId, sessionId, principalId));
         break;
       default:
         throw new Error("unsupported action " + action);

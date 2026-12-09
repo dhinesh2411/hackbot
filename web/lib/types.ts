@@ -22,6 +22,7 @@ export interface TaskDetail extends Task {
   role_profiles?: Record<string, UUID>;
   findings_count?: number; pending_approvals?: number; session_count?: number;
   coverage_total: number; coverage_tested: number; coverage_percent: number;
+  matrix_total?: number; matrix_tested?: number; matrix_percent?: number;
 }
 export interface SessionDebug {
   session_id: UUID; system_prompt: string; user_prompt: string;
@@ -31,8 +32,16 @@ export interface SessionDebug {
 }
 export interface Skill {
   id: UUID; name: string; description: string; source: string;
-  content: string; files: Array<{ name: string; content: string }>;
+  content?: string; files?: Array<{ name: string; content: string }>;
+  tags?: string[]; category?: string; license?: string; version?: string;
+  enabled?: boolean; content_chars?: number; content_sha256?: string;
+  source_path?: string; pack?: string;
   created_at: string; updated_at: string;
+}
+export interface SkillPolicy {
+  id?: UUID; engagement_id: UUID; mode: "manual" | "auto" | "off";
+  max_worker: number; max_planner: number; max_reporter: number;
+  max_chars: number; include: string[]; exclude: string[];
 }
 export interface AgentDefinition {
   id: UUID; name: string; base_role: string; system_prompt: string;
@@ -220,7 +229,22 @@ export interface AttackCatalog {
 export interface Principal {
   id: UUID; engagement_id: UUID; name: string; role_label: string;
   auth_method: string; login_macro: Array<Record<string, unknown>>; created_at: string;
+  login_macro_steps?: number;
+  login_url: string; login_strategy: string;
+  success_selector: string; success_url_contains: string; failure_selector: string;
+  auto_login: boolean;
+  username_field: string; password_field: string; token_json_path: string;
+  session_ttl_seconds: number; token_storage_key: string;
+  header_names: string[] | null;
+  has_username: boolean; has_password: boolean; has_totp: boolean;
+}
+export interface PrincipalSession {
+  id: UUID; principal_id: UUID; captured_at: string; expires_at: string | null;
+  status: string; last_used_at: string | null; login_count: number;
+}
+export interface PrincipalLoginEvent {
+  task_id: UUID | null; strategy: string; result: string; reason: string; created_at: string;
 }
 
-export interface Endpoint { id: UUID; engagement_id: UUID; method: string; path: string; params: unknown; auth_required: boolean; detected_tech: string; source: string; first_seen: string; last_seen: string }
+export interface Endpoint { id: UUID; engagement_id: UUID; host: string; asset_id: UUID | null; method: string; path: string; params: unknown; auth_required: boolean; detected_tech: string; source: string; first_seen: string; last_seen: string }
 export interface EndpointTest { id: UUID; endpoint_id: UUID; vulnerability_class: string; principal_id: UUID | null; result: string; evidence_id: UUID | null; tested_at: string }

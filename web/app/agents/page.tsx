@@ -27,6 +27,7 @@ export default function AgentsPage() {
   const taskSkills = useApi<{ role: string; items: Skill[]; attached_ids: string[] }>(taskId ? `/api/tasks/${taskId}/skills?role=${skillRole}` : null);
   const [attached, setAttached] = useState<Set<string>>(new Set());
   const [skillSaved, setSkillSaved] = useState("");
+  const [skillAutoBusy, setSkillAutoBusy] = useState(false);
   const customAgents = useApi<ListResponse<AgentDefinition>>("/api/agent-definitions");
   const [agentDesc, setAgentDesc] = useState("");
   const [agentName, setAgentName] = useState("");
@@ -76,6 +77,16 @@ export default function AgentsPage() {
     setSkillSaved(""); setError("");
     try { await api(`/api/tasks/${taskId}/skills`, jsonInit("PUT", { role: skillRole, skill_ids: [...attached] })); taskSkills.refresh(); setSkillSaved(`Attached ${attached.size} skill(s) to the ${skillRole} role.`); }
     catch (e) { setError(errMessage(e)); }
+  };
+  const autoSkills = async () => {
+    if (!taskId) return;
+    setSkillAutoBusy(true); setSkillSaved(""); setError("");
+    try {
+      const out = await api<{ skills: Array<{ name: string }>; total_chars: number }>(`/api/tasks/${taskId}/skills/auto`, jsonInit("POST", { role: skillRole }));
+      taskSkills.refresh();
+      setSkillSaved(`Auto-selected ${out.skills?.length || 0} skill(s) for ${skillRole} (${out.total_chars || 0} chars).`);
+    } catch (e) { setError(errMessage(e)); }
+    finally { setSkillAutoBusy(false); }
   };
   const draftAgent = async () => {
     if (!agentDesc.trim()) return;
@@ -168,7 +179,7 @@ export default function AgentsPage() {
           <div className="grid grid-2">
             <Card>
               <h2>Skills attached to task role</h2>
-              <div className="row"><select value={skillRole} onChange={e => setSkillRole(e.target.value)}><option value="planner">planner</option><option value="worker">worker</option><option value="reporter">reporter</option></select><span className="muted small">{attached.size} selected</span><div className="spacer" />{canWrite ? <Button onClick={saveSkills}>Save skills</Button> : <Pill tone="muted">read-only</Pill>}</div>
+              <div className="row"><select value={skillRole} onChange={e => setSkillRole(e.target.value)}><option value="planner">planner</option><option value="worker">worker</option><option value="reporter">reporter</option></select><span className="muted small">{attached.size} selected</span><div className="spacer" />{canWrite ? <><Button variant="ghost" onClick={autoSkills} disabled={skillAutoBusy}>{skillAutoBusy ? "Selecting…" : "Auto-select"}</Button><Button onClick={saveSkills}>Save skills</Button></> : <Pill tone="muted">read-only</Pill>}</div>
               <p className="muted small">Selected skills are appended to that role's system prompt and written into the opencode skill workspace; the task debug view shows the exact prompt.</p>
               <div className="stack" style={{ maxHeight: 280, overflow: "auto", marginTop: 8 }}>
                 {(taskSkills.data?.items || []).length === 0 ? <p className="muted small">No skills registered. Create/import one on Skills.</p> : (taskSkills.data?.items || []).map(s => <label key={s.id} className="checkline"><input type="checkbox" disabled={!canWrite} checked={attached.has(s.id)} onChange={() => setAttached(prev => { const n = new Set(prev); n.has(s.id) ? n.delete(s.id) : n.add(s.id); return n; })} /><strong>{s.name}</strong><span className="muted small">{s.source}</span></label>)}

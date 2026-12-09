@@ -11,16 +11,28 @@ import (
 	"github.com/dhinesh2411/hackbot/internal/model"
 )
 
-const findingColumns = `id, task_id, node_id, title, severity, poc, evidence_id, status,
+const findingColumns = `id, task_id, node_id, title, severity, poc, evidence_id, principal_id,
+	fingerprint, verification_status, verification_reason, status,
 	technique_ids, incident_notes, detected, assigned_to, created_at, updated_at`
 
 func scanFinding(row Scanner) (model.Finding, error) {
 	var f model.Finding
 	var poc, techniques []byte
+	var fingerprint, verificationStatus, verificationReason *string
 	if err := row.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.Title, &f.Severity, &poc,
-		&f.EvidenceID, &f.Status, &techniques, &f.IncidentNotes, &f.Detected, &f.AssignedTo,
+		&f.EvidenceID, &f.PrincipalID, &fingerprint, &verificationStatus, &verificationReason,
+		&f.Status, &techniques, &f.IncidentNotes, &f.Detected, &f.AssignedTo,
 		&f.CreatedAt, &f.UpdatedAt); err != nil {
 		return f, mapErr(err)
+	}
+	if fingerprint != nil {
+		f.Fingerprint = *fingerprint
+	}
+	if verificationStatus != nil {
+		f.VerificationStatus = *verificationStatus
+	}
+	if verificationReason != nil {
+		f.VerificationReason = *verificationReason
 	}
 	f.PoC = jsonOrEmpty(poc)
 	f.TechniqueIDs = jsonOrEmpty(techniques)
@@ -35,6 +47,7 @@ type CreateFindingParams struct {
 	Severity      string
 	PoC           json.RawMessage
 	EvidenceID    *uuid.UUID
+	PrincipalID   *uuid.UUID
 	Status        string
 	TechniqueIDs  json.RawMessage
 	IncidentNotes string
@@ -57,14 +70,14 @@ func (s *Store) CreateFinding(ctx context.Context, p CreateFindingParams) (*mode
 		p.Detected = "unknown"
 	}
 	row := s.pool.QueryRow(ctx, `
-		INSERT INTO findings (task_id, node_id, title, severity, poc, evidence_id, status,
+		INSERT INTO findings (task_id, node_id, title, severity, poc, evidence_id, principal_id, status,
 			technique_ids, incident_notes, detected, assigned_to)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
 		WHERE ($2::uuid IS NULL OR EXISTS (
 			SELECT 1 FROM exploration_nodes WHERE id = $2 AND task_id = $1
 		))
 		RETURNING `+findingColumns,
-		p.TaskID, p.NodeID, p.Title, p.Severity, []byte(p.PoC), p.EvidenceID, p.Status,
+		p.TaskID, p.NodeID, p.Title, p.Severity, []byte(p.PoC), p.EvidenceID, p.PrincipalID, p.Status,
 		[]byte(p.TechniqueIDs), p.IncidentNotes, p.Detected, p.AssignedTo)
 	f, err := scanFinding(row)
 	if err != nil {
@@ -155,7 +168,8 @@ func (s *Store) ListFindings(ctx context.Context, f FindingFilter) ([]model.Find
 	}
 	listArgs := append(append([]any{}, args...), limit, offset)
 	rows, err := s.pool.Query(ctx, fmt.Sprintf(`
-		SELECT f.id, f.task_id, f.node_id, f.title, f.severity, f.poc, f.evidence_id, f.status,
+		SELECT f.id, f.task_id, f.node_id, f.title, f.severity, f.poc, f.evidence_id, f.principal_id,
+		       f.fingerprint, f.verification_status, f.verification_reason, f.status,
 		       f.technique_ids, f.incident_notes, f.detected, f.assigned_to, f.created_at, f.updated_at
 		FROM findings f JOIN tasks t ON t.id = f.task_id
 		WHERE %s
@@ -256,9 +270,10 @@ func (s *Store) DeleteFinding(ctx context.Context, id uuid.UUID) error {
 // evidence inlined, for the report exporter.
 func (s *Store) ListFindingsWithEvidence(ctx context.Context, taskID uuid.UUID) ([]model.FindingDetail, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT f.id, f.task_id, f.node_id, f.title, f.severity, f.poc, f.evidence_id, f.status,
+		SELECT f.id, f.task_id, f.node_id, f.title, f.severity, f.poc, f.evidence_id, f.principal_id,
+		       f.fingerprint, f.verification_status, f.verification_reason, f.status,
 		       f.technique_ids, f.incident_notes, f.detected, f.assigned_to, f.created_at, f.updated_at,
-		       e.id, e.task_id, e.request, e.response, e.method, e.url, e.status_code, e.sha256, e.size_bytes, e.source, e.captured_at
+		       e.id, e.task_id, e.principal_id, e.request, e.response, e.method, e.url, e.status_code, e.sha256, e.size_bytes, e.source, e.captured_at
 		FROM findings f
 		LEFT JOIN evidence e ON e.id = f.evidence_id
 		WHERE f.task_id = $1
@@ -273,21 +288,32 @@ func (s *Store) ListFindingsWithEvidence(ctx context.Context, taskID uuid.UUID) 
 	for rows.Next() {
 		var d model.FindingDetail
 		var poc, techniques, req, resp []byte
-		var evID, evTask *uuid.UUID
+		var evID, evTask, evPrincipal *uuid.UUID
+		var fingerprint, verificationStatus, verificationReason *string
 		var evMethod, evURL, evSHA, evSource *string
 		var evStatus *int
 		var evSize *int64
 		var evCaptured *time.Time
-		if err := rows.Scan(&d.ID, &d.TaskID, &d.NodeID, &d.Title, &d.Severity, &poc, &d.EvidenceID, &d.Status,
+		if err := rows.Scan(&d.ID, &d.TaskID, &d.NodeID, &d.Title, &d.Severity, &poc, &d.EvidenceID, &d.PrincipalID,
+			&fingerprint, &verificationStatus, &verificationReason, &d.Status,
 			&techniques, &d.IncidentNotes, &d.Detected, &d.AssignedTo, &d.CreatedAt, &d.UpdatedAt,
-			&evID, &evTask, &req, &resp, &evMethod, &evURL, &evStatus, &evSHA, &evSize, &evSource, &evCaptured); err != nil {
+			&evID, &evTask, &evPrincipal, &req, &resp, &evMethod, &evURL, &evStatus, &evSHA, &evSize, &evSource, &evCaptured); err != nil {
 			return nil, mapErr(err)
+		}
+		if fingerprint != nil {
+			d.Fingerprint = *fingerprint
+		}
+		if verificationStatus != nil {
+			d.VerificationStatus = *verificationStatus
+		}
+		if verificationReason != nil {
+			d.VerificationReason = *verificationReason
 		}
 		d.PoC = jsonOrEmpty(poc)
 		d.TechniqueIDs = jsonOrEmpty(techniques)
 		if evID != nil {
 			d.Evidence = &model.Evidence{
-				ID: *evID, TaskID: evTask, Request: jsonOrEmpty(req), Response: jsonOrEmpty(resp),
+				ID: *evID, TaskID: evTask, PrincipalID: evPrincipal, Request: jsonOrEmpty(req), Response: jsonOrEmpty(resp),
 				Method: derefString(evMethod), URL: derefString(evURL), StatusCode: evStatus,
 				SHA256: derefString(evSHA), SizeBytes: derefInt64(evSize), Source: derefString(evSource),
 			}
@@ -298,4 +324,31 @@ func (s *Store) ListFindingsWithEvidence(ctx context.Context, taskID uuid.UUID) 
 		out = append(out, d)
 	}
 	return out, mapErr(rows.Err())
+}
+
+// MergeFindingDuplicate keeps the original finding but upgrades severity and
+// evidence when the duplicate carries a stronger result. Evidence is replaced
+// only when the existing reference is NULL, or when the incoming evidence has a
+// non-empty response/hash and the existing evidence does not. This prevents an
+// empty worker capture from destroying real evidence.
+func (s *Store) MergeFindingDuplicate(ctx context.Context, id uuid.UUID, evidenceID *uuid.UUID, severity string) (*model.Finding, error) {
+	row := s.pool.QueryRow(ctx, `
+		UPDATE findings SET
+			severity = CASE
+				WHEN (CASE $2 WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END) >
+				     (CASE severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END)
+				THEN $2 ELSE severity END,
+			evidence_id = CASE
+				WHEN evidence_id IS NULL AND $3::uuid IS NOT NULL THEN $3
+				WHEN $3::uuid IS NOT NULL
+				 AND EXISTS (SELECT 1 FROM evidence ne WHERE ne.id=$3::uuid AND (length(ne.response::text)>2 OR length(ne.sha256)>0))
+				 AND NOT EXISTS (SELECT 1 FROM evidence oe WHERE oe.id=findings.evidence_id AND (length(oe.response::text)>2 OR length(oe.sha256)>0))
+				THEN $3::uuid ELSE evidence_id END,
+			updated_at = now()
+		WHERE id=$1 RETURNING `+findingColumns, id, severity, evidenceID)
+	f, err := scanFinding(row)
+	if err != nil {
+		return nil, err
+	}
+	return &f, nil
 }

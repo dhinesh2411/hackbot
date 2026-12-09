@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
@@ -94,17 +95,54 @@ func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fingerprint := ""
-	if req.Endpoint != "" && req.Path != "" && req.VulnerabilityClass != "" {
-		fingerprint = fingerprintFor(req.Endpoint, req.Method, req.Path, req.Param, req.VulnerabilityClass)
+	fpEndpoint, fpMethod, fpPath, fpClass := req.Endpoint, req.Method, req.Path, req.VulnerabilityClass
+	if req.EvidenceID != nil {
+		if ev, err := s.store.GetEvidence(r.Context(), *req.EvidenceID); err == nil {
+			var sr storedHTTPRequest
+			_ = json.Unmarshal(ev.Request, &sr)
+			if sr.URL == "" {
+				sr.URL = ev.URL
+			}
+			if sr.Method == "" {
+				sr.Method = ev.Method
+			}
+			if u, err := url.Parse(sr.URL); err == nil {
+				if fpEndpoint == "" {
+					fpEndpoint = u.Host
+				}
+				if fpPath == "" {
+					fpPath = u.Path
+				}
+			}
+			if fpMethod == "" {
+				fpMethod = sr.Method
+			}
+		}
+	}
+	if fpClass == "" {
+		fpClass = inferVulnClass(req.Title)
+	}
+	if fpEndpoint != "" && fpPath != "" && fpClass != "" {
+		fingerprint = fingerprintFor(fpEndpoint, fpMethod, fpPath, req.Param, fpClass)
 		if existing, err := s.store.FindingsByFingerprint(r.Context(), fingerprint); err == nil && existing != nil {
 			_ = s.store.AddFindingContribution(r.Context(), existing.ID, req.ToolCallID, req.SessionID, "duplicate-tool")
+			merged, merr := s.store.MergeFindingDuplicate(r.Context(), existing.ID, req.EvidenceID, req.Severity)
+			if merr == nil {
+				existing = merged
+			}
 			writeJSON(w, http.StatusOK, existing)
 			return
 		}
 	}
+	var principalID *uuid.UUID
+	if req.EvidenceID != nil {
+		if ev, err := s.store.GetEvidence(r.Context(), *req.EvidenceID); err == nil {
+			principalID = ev.PrincipalID
+		}
+	}
 	f, err := s.store.CreateFinding(r.Context(), store.CreateFindingParams{
 		TaskID: req.TaskID, NodeID: req.NodeID, Title: req.Title, Severity: req.Severity,
-		PoC: req.PoC, EvidenceID: req.EvidenceID, Status: req.Status,
+		PoC: req.PoC, EvidenceID: req.EvidenceID, PrincipalID: principalID, Status: req.Status,
 		TechniqueIDs: req.TechniqueIDs, IncidentNotes: req.IncidentNotes,
 		Detected: req.Detected, AssignedTo: strings.TrimSpace(req.AssignedTo),
 	})
@@ -114,7 +152,9 @@ func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
 	}
 	if fingerprint != "" {
 		_ = s.store.SetFindingFingerprint(r.Context(), f.ID, fingerprint)
+		f.Fingerprint = fingerprint
 	}
+	f.Endpoint, f.Method, f.Path = fpEndpoint, fpMethod, fpPath
 	if fingerprint != "" {
 		_ = s.store.AddFindingContribution(r.Context(), f.ID, req.ToolCallID, req.SessionID, "tool")
 	}
@@ -340,4 +380,24 @@ func patchTransitionAllowed(from, to string) bool {
 		return to == "patched"
 	}
 	return false
+}
+
+func inferVulnClass(title string) string {
+	t := strings.ToLower(title)
+	// Only high-confidence labels; otherwise leave fingerprint empty.
+	switch {
+	case strings.Contains(t, "idor") || strings.Contains(t, "bola") || strings.Contains(t, "object-level authorization"):
+		return "IDOR"
+	case strings.Contains(t, "bfla") || strings.Contains(t, "function-level authorization"):
+		return "BFLA"
+	case strings.Contains(t, "sql injection") || strings.Contains(t, "sqli"):
+		return "SQLi"
+	case strings.Contains(t, "cross-site scripting") || strings.Contains(t, " xss"):
+		return "XSS"
+	case strings.Contains(t, "server-side request forgery") || strings.Contains(t, "ssrf"):
+		return "SSRF"
+	case strings.Contains(t, "graphql introspection"):
+		return "auth_bypass"
+	}
+	return ""
 }

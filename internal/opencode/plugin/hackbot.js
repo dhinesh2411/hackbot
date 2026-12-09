@@ -9,6 +9,8 @@ import { Plugin } from "@opencode/plugin"
 import { mkdir, rename, writeFile } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
 import { spawn } from "node:child_process"
+import { createHash } from "node:crypto"
+import { buildPrincipalAuth, cookieHeaderFromJar, isSessionExpired, mergeSetCookie, principalContextKey, shouldRetryRequest, splitSetCookieHeader } from "./session_helpers.mjs"
 
 const API = (process.env.HACKBOT_API_URL || "").replace(/\/+$/, "")
 const TOKEN = process.env.HACKBOT_API_TOKEN || ""
@@ -34,10 +36,15 @@ const REGISTRY_TOOLS = (() => {
     return Array.isArray(v) ? v : []
   } catch { return [] }
 })()
-let browserCurrentURL = ""
+let browserCurrentURLs = new Map()
+let browserReady = new Set()
 let activePrincipalID = ""
 let activePrincipalHeaders = {}
 let activePrincipalCookies = ""
+let activePrincipalStatus = ""
+let activePrincipalExpiresAt = null
+let activePrincipalAutoLogin = false
+let activePrincipalCookieJar = []
 
 function intEnv(name, def) {
   const n = Number.parseInt(process.env[name] || "", 10)
@@ -196,9 +203,13 @@ async function httpRequest(input, context) {
   const method = String(input.method || "GET").toUpperCase()
   const url = String(input.url || "")
   if (!/^https?:\/\//i.test(url)) throw new Error("http_request: url must be http(s)")
-  const headers = normalizeHeaders(input.headers)
-  for (const [k, v] of Object.entries(activePrincipalHeaders || {})) if (!hasHeader(headers, k)) headers[k] = String(v)
-  if (activePrincipalCookies && !hasHeader(headers, "cookie")) headers["cookie"] = activePrincipalCookies
+  const explicitPrincipalID = String(input.principal_id || "").trim()
+  let ctx = explicitPrincipalID ? await loadPrincipalAuthContext(explicitPrincipalID) : activeAuthContext()
+  const autoLogin = input.auto_login === undefined ? ctx.auth.autoLogin : input.auto_login === true
+  if (autoLogin && ctx.principalID && isSessionExpired(contextSessionMeta(ctx))) {
+    ctx = await performPrincipalLoginFor(ctx.principalID, { activate: ctx.active })
+  }
+  const headers = requestHeaders(input.headers, ctx)
   let body = input.body
   if (body !== undefined && body !== null && typeof body !== "string") {
     body = JSON.stringify(body)
@@ -206,36 +217,69 @@ async function httpRequest(input, context) {
   }
   if (body !== undefined && body !== null) headers["content-length"] = String(Buffer.byteLength(body))
 
-  const g = await gate("hackbot_http_request", { method, url, headers, body })
+  const g = await gate("hackbot_http_request", {
+    method, url, headers, body,
+    principal_id: ctx.principalID || null,
+  })
   const ab = abortableSignal(context)
   try {
-    const res = await fetch(url, {
-      method,
-      headers,
-      body: body === undefined || body === null ? undefined : body,
-      redirect: "manual",
-      signal: ab.signal,
-    })
-    const respHeaders = Object.fromEntries(res.headers.entries())
-    const capped = await readCapped(res, EVIDENCE_MAX_BYTES)
-    const preview = capped.text.slice(0, MODEL_BODY_MAX_BYTES)
+    const doFetch = async (requestHeaderSet, requestCtx) => {
+      const res = await fetch(url, {
+        method,
+        headers: requestHeaderSet,
+        body: body === undefined || body === null ? undefined : body,
+        redirect: "manual",
+        signal: ab.signal,
+      })
+      const capped = await readCapped(res, EVIDENCE_MAX_BYTES)
+      await applySetCookies(res, requestCtx)
+      return { res, capped }
+    }
+
+    const original = await doFetch(headers, ctx)
+    let chosen = original
+    let hint = ""
+    if (original.res.status === 403) {
+      hint = "403 is authorization, not expiry"
+    } else if (shouldRetryRequest(original.res.status, method, input.retry_on_auth) && autoLogin && ctx.principalID) {
+      try {
+        ctx = await performPrincipalLoginFor(ctx.principalID, { activate: ctx.active })
+        const retryHeaders = requestHeaders(input.headers, ctx)
+        const retry = await doFetch(retryHeaders, ctx)
+        if (retry.res.status === 401 || retry.res.status === 403) {
+          hint = "auto-login retried once after HTTP " + original.res.status + "; request still failed"
+          chosen = original
+        } else {
+          chosen = retry
+          hint = "auto-login retried once after HTTP " + original.res.status
+        }
+      } catch (e) {
+        hint = "auto-login retry failed: " + String(e && e.message ? e.message : e)
+        chosen = original
+      }
+    }
+
+    const respHeaders = Object.fromEntries(chosen.res.headers.entries())
+    const preview = chosen.capped.text.slice(0, MODEL_BODY_MAX_BYTES)
     const evidence = await postEvidence({
       task_id: TASK_ID,
       request: { method, url, headers, body: body === undefined ? null : body },
-      response: { status: res.status, headers: respHeaders, body: capped.text, truncated: capped.truncated },
+      response: { status: chosen.res.status, headers: respHeaders, body: chosen.capped.text, truncated: chosen.capped.truncated },
       method,
       url,
-      status_code: res.status,
+      status_code: chosen.res.status,
       source: "tool",
-      principal_id: activePrincipalID || null,
+      principal_id: ctx.principalID || null,
     })
     const out = {
-      status: res.status,
+      status: chosen.res.status,
       headers: respHeaders,
       body: preview,
-      body_truncated: capped.truncated || capped.text.length > preview.length,
+      body_truncated: chosen.capped.truncated || chosen.capped.text.length > preview.length,
       evidence_id: evidence.id,
+      principal_id: ctx.principalID || null,
     }
+    if (hint) out.hint = hint
     await finish(g.toolCallId, "completed", out, "", evidence.id)
     return { content: JSON.stringify(out) }
   } catch (e) {
@@ -248,7 +292,7 @@ async function httpRequest(input, context) {
 
 function safeEnv() {
   const env = {
-    PATH: process.env.PATH || "/usr/local/bin:/usr/bin:/bin",
+    PATH: process.env.PATH || "/opt/hackbot-tools:/usr/local/bin:/usr/bin:/bin",
     HOME: WORKSPACE,
     TMPDIR: join(WORKSPACE, "tmp"),
     LANG: process.env.LANG || "C.UTF-8",
@@ -402,7 +446,10 @@ async function recordFinding(input) {
       severity,
       poc: input.poc === undefined ? {} : input.poc,
       status: "unverified",
+      tool_call_id: g.toolCallId,
+      session_id: SESSION_ID,
     }
+    for (const k of ["endpoint","method","path","param","vulnerability_class"]) if (input[k] !== undefined) payload[k] = input[k]
     if (INTENT_NODE_ID) payload.node_id = INTENT_NODE_ID
     if (evidenceId) payload.evidence_id = evidenceId
     const r = await apiFetch("/api/findings", { method: "POST", body: JSON.stringify(payload) })
@@ -504,6 +551,16 @@ async function runRegistryTool(spec, input, context) {
       stderr: out.stderr.slice(0, MODEL_BODY_MAX_BYTES),
       truncated: out.truncated || out.stdout.length > MODEL_BODY_MAX_BYTES || out.stderr.length > MODEL_BODY_MAX_BYTES,
     }
+    const source = String(spec.name || "").replace(/^hackbot_tool_/, "").toLowerCase()
+    if (out.code === 0 && ["httpx", "katana", "nuclei"].includes(source)) {
+      const records = out.stdout.split("\n").map(l => l.trim()).filter(Boolean).map(l => { try { return JSON.parse(l) } catch { return null } }).filter(Boolean)
+      if (records.length) {
+        try {
+          const r = await apiFetch("/api/tasks/" + TASK_ID + "/endpoints/import", { method: "POST", body: JSON.stringify({ source, records }) })
+          if (r.res.ok && r.body) preview.endpoints_imported = r.body.accepted || 0
+        } catch (e) { preview.endpoints_import_error = String(e && e.message ? e.message : e) }
+      }
+    }
     await finish(g.toolCallId, "completed", preview, out.code === 0 ? "" : "exit " + out.code)
     return { content: JSON.stringify(preview) }
   } catch (e) {
@@ -512,6 +569,7 @@ async function runRegistryTool(spec, input, context) {
   }
 }
 
+
 async function bridgeCall(action, input) {
   if (!BROWSER_URL) throw new Error("browser bridge not configured (HACKBOT_BROWSER_URL)")
   const headers = { "content-type": "application/json" }
@@ -519,11 +577,12 @@ async function bridgeCall(action, input) {
   const res = await fetch(BROWSER_URL + "/action", {
     method: "POST", headers,
     body: JSON.stringify({
-      task_id: TASK_ID, session_id: SESSION_ID, action,
+      task_id: TASK_ID, session_id: SESSION_ID, principal_id: input.principal_id || "", action,
       scope: { api: API, token: TOKEN },
       url: input.url || "", selector: input.selector || "", value: input.value ?? "",
       text: input.text || "", full_page: !!input.full_page,
       steps: input.steps || [], state: input.state || null,
+      filename: input.filename || "", mime_type: input.mime_type || "", content_b64: input.content_b64 || "",
       timeout_ms: Number(input.timeout_ms) || 30000,
     }),
   })
@@ -536,7 +595,7 @@ async function bridgeCall(action, input) {
   return body
 }
 
-async function captureBrowserNetwork(network) {
+async function captureBrowserNetwork(network, principalId) {
   if (!Array.isArray(network)) return []
   const out = []
   for (const n of network.slice(0, 20)) {
@@ -547,7 +606,7 @@ async function captureBrowserNetwork(network) {
         request: { method: n.method || "GET", url: n.url, headers: n.request_headers || {}, body: n.request_body || null },
         response: { status: n.status || 0, headers: n.response_headers || {}, body: n.response_body || "", truncated: !!n.truncated },
         method: n.method || "GET", url: n.url, status_code: n.status || 0, source: "browser",
-        principal_id: activePrincipalID || null,
+        principal_id: principalId || null,
       })
       out.push({ ...n, evidence_id: ev.id })
     } catch (e) {
@@ -557,26 +616,83 @@ async function captureBrowserNetwork(network) {
   return out
 }
 
+async function ensureBrowserPrincipal(pid, explicit) {
+  const key = principalContextKey(pid)
+  if (browserReady.has(key)) return
+  if (!pid) {
+    browserReady.add(key)
+    return
+  }
+  const principal = await fetchPrincipal(pid)
+  let sessionResp = await apiFetch("/api/principals/" + encodeURIComponent(pid) + "/session")
+  if (sessionResp.res.status !== 200 || !sessionResp.body) {
+    throw new Error("browser principal session unavailable: HTTP " + sessionResp.res.status)
+  }
+  let sessionBody = sessionResp.body
+  if (isSessionExpired(responseSessionMeta(sessionBody))) {
+    if (!principal.auto_login) throw new Error("browser principal session is expired or inactive and auto_login is disabled")
+    const ctx = await performPrincipalLoginFor(pid, { activate: !explicit && pid === activePrincipalID })
+    sessionBody = ctx.sessionResp
+  }
+  await bridgeCall("use_session", { principal_id: pid, state: sessionBody.state || {} })
+  browserReady.add(principalContextKey(pid))
+}
+
 async function browserTool(input, context) {
   const action = String(input.action || "").toLowerCase()
-  const allowed = new Set(["navigate", "screenshot", "get_dom_text", "click", "fill", "wait_for", "get_console_logs", "get_network_requests", "get_har"])
+  const allowed = new Set(["navigate", "screenshot", "get_dom_text", "click", "fill", "upload", "wait_for", "get_console_logs", "get_network_requests", "get_har"])
   if (!allowed.has(action)) throw new Error("browser: unsupported action " + action)
-  let targetURL = action === "navigate" ? String(input.url || "") : browserCurrentURL
+  const explicitPrincipalID = String(input.principal_id || "").trim()
+  const pid = explicitPrincipalID || activePrincipalID
+  const contextKey = principalContextKey(pid)
+  await ensureBrowserPrincipal(pid, !!explicitPrincipalID)
+  let targetURL = action === "navigate" ? String(input.url || "") : (browserCurrentURLs.get(contextKey) || "")
   if (action === "navigate" && !/^https?:\/\//i.test(targetURL)) throw new Error("browser: navigate requires an http(s) url")
+  const uploadContent = action === "upload" ? Buffer.from(String(input.content_b64 || ""), "base64") : null
   const g = await gate("hackbot_browser", {
     action, url: targetURL, selector: input.selector || "", value: input.value ?? "", text: input.text || "",
+    principal_id: pid || null,
+    ...(action === "upload" ? { filename: input.filename || "", mime_type: input.mime_type || "",
+      content_sha256: uploadContent ? createHash("sha256").update(uploadContent).digest("hex") : "" } : {}),
   })
   try {
-    const out = await bridgeCall(action, { ...input, url: targetURL })
-    if (out.url) browserCurrentURL = out.url
+    const out = await bridgeCall(action, { ...input, principal_id: pid, url: targetURL })
+    if (out.url) browserCurrentURLs.set(contextKey, out.url)
     if (action === "get_network_requests" && Array.isArray(out.network)) {
-      out.network = await captureBrowserNetwork(out.network)
+      out.network = await captureBrowserNetwork(out.network, pid)
     }
     if (out.screenshot_b64 && out.screenshot_b64.length > 2_000_000) {
       out.screenshot_b64 = out.screenshot_b64.slice(0, 2_000_000)
       out.screenshot_truncated = true
     }
-    await finish(g.toolCallId, "completed", out, "", null)
+    if (action === "get_har" && out.har) {
+      try {
+        const payload = JSON.stringify({ har: out.har, websockets: out.websockets || [] })
+        if (payload.length <= 200000) {
+          const ev = await postEvidence({
+            task_id: TASK_ID, principal_id: pid || null, source: "browser",
+            request: { method: "HAR", url: targetURL, headers: {}, body: null },
+            response: { status: 200, headers: {}, body: payload },
+            method: "HAR", url: targetURL, status_code: 200,
+          })
+          out.har_evidence_id = ev.id
+        } else {
+          out.har_truncated_for_evidence = true
+        }
+      } catch (e) { out.har_evidence_error = String(e && e.message ? e.message : e) }
+    }
+    if (action === "screenshot" && out.screenshot_b64 && out.screenshot_b64.length <= 180000) {
+      try {
+        const ev = await postEvidence({
+          task_id: TASK_ID, principal_id: pid || null, source: "browser",
+          request: { method: "SCREENSHOT", url: targetURL, headers: {}, body: null },
+          response: { status: 200, headers: {}, body: out.screenshot_b64, encoding: "base64", mime: out.mime || "image/png" },
+          method: "SCREENSHOT", url: targetURL, status_code: 200,
+        })
+        out.screenshot_evidence_id = ev.id
+      } catch (e) { out.screenshot_evidence_error = String(e && e.message ? e.message : e) }
+    }
+    await finish(g.toolCallId, "completed", out, "", out.har_evidence_id || out.screenshot_evidence_id || null)
     return { content: JSON.stringify(out) }
   } catch (e) {
     await finish(g.toolCallId, "failed", null, String(e && e.message ? e.message : e))
@@ -590,25 +706,165 @@ async function fetchPrincipal(principalID) {
   return r.body
 }
 
+function applyPrincipalAuth(principal, sessionResp) {
+  const auth = buildPrincipalAuth(principal, sessionResp)
+  activePrincipalHeaders = auth.headers
+  activePrincipalCookieJar = auth.jar
+  activePrincipalCookies = auth.cookies
+  activePrincipalStatus = auth.status
+  activePrincipalExpiresAt = auth.expiresAt
+  activePrincipalAutoLogin = auth.autoLogin
+  return auth
+}
+
+function activeAuthContext() {
+  return {
+    principalID: activePrincipalID,
+    principal: null,
+    sessionResp: null,
+    active: true,
+    auth: {
+      headers: activePrincipalHeaders,
+      cookies: activePrincipalCookies,
+      jar: activePrincipalCookieJar,
+      status: activePrincipalStatus,
+      expiresAt: activePrincipalExpiresAt,
+      autoLogin: activePrincipalAutoLogin,
+    },
+  }
+}
+
+async function loadPrincipalAuthContext(pid) {
+  const principal = await fetchPrincipal(pid)
+  const sessionResp = await apiFetch("/api/principals/" + encodeURIComponent(pid) + "/session")
+  if (sessionResp.res.status !== 200 || !sessionResp.body) {
+    throw new Error("principal session unavailable: HTTP " + sessionResp.res.status)
+  }
+  return {
+    principalID: pid,
+    principal,
+    sessionResp: sessionResp.body,
+    active: false,
+    auth: buildPrincipalAuth(principal, sessionResp.body),
+  }
+}
+
+function contextSessionMeta(ctx) {
+  return { status: ctx.auth.status, expires_at: ctx.auth.expiresAt }
+}
+
+function responseSessionMeta(body) {
+  return body && body.session ? body.session : null
+}
+
+function requestHeaders(inputHeaders, ctx) {
+  const headers = normalizeHeaders(inputHeaders)
+  const auth = ctx && ctx.auth ? ctx.auth : activeAuthContext().auth
+  for (const [k, v] of Object.entries(auth.headers || {})) if (!hasHeader(headers, k)) headers[k] = String(v)
+  if (auth.cookies && !hasHeader(headers, "cookie")) headers["cookie"] = auth.cookies
+  return headers
+}
+
+function responseSetCookieHeaders(res) {
+  try {
+    if (res && res.headers && typeof res.headers.getSetCookie === "function") {
+      const all = res.headers.getSetCookie()
+      if (Array.isArray(all)) return all
+    }
+  } catch {}
+  const raw = res && res.headers ? res.headers.get("set-cookie") : ""
+  return raw ? splitSetCookieHeader(raw) : []
+}
+
+async function persistSessionRefresh(principalID, jar, headers, updateActive) {
+  if (!principalID) return
+  try {
+    const r = await apiFetch("/api/principals/" + encodeURIComponent(principalID) + "/session/refresh", {
+      method: "POST",
+      body: JSON.stringify({ cookies: jar, headers }),
+    })
+    if (r.res.status === 200 && r.body && r.body.session) {
+      if (updateActive) {
+        activePrincipalStatus = String(r.body.session.status || activePrincipalStatus)
+        activePrincipalExpiresAt = r.body.session.expires_at || activePrincipalExpiresAt
+      }
+    } else {
+      console.error("hackbot: session refresh failed: HTTP " + r.res.status)
+    }
+  } catch (e) {
+    console.error("hackbot: session refresh failed: " + String(e && e.message ? e.message : e))
+  }
+}
+
+async function applySetCookies(res, ctx) {
+  const headers = responseSetCookieHeaders(res)
+  if (!headers.length) return
+  const jar = mergeSetCookie(ctx.auth.jar, headers)
+  ctx.auth.jar = jar
+  ctx.auth.cookies = cookieHeaderFromJar(jar)
+  if (ctx.active) {
+    activePrincipalCookieJar = jar
+    activePrincipalCookies = ctx.auth.cookies
+  }
+  await persistSessionRefresh(ctx.principalID, jar, ctx.auth.headers, ctx.active)
+}
+
+async function performPrincipalLoginFor(pid, opts = {}) {
+  const out = await apiFetch("/api/principals/" + encodeURIComponent(pid) + "/login", {
+    method: "POST",
+    body: JSON.stringify({ task_id: TASK_ID, session_id: SESSION_ID }),
+  })
+  if (out.res.status !== 200 || !out.body || out.body.ok !== true) {
+    const msg = out.body && out.body.error && out.body.error.message ? out.body.error.message : "status " + out.res.status
+    throw new Error("principal login failed: " + msg)
+  }
+  const principal = await fetchPrincipal(pid)
+  const sessionResp = await apiFetch("/api/principals/" + encodeURIComponent(pid) + "/session")
+  if (sessionResp.res.status !== 200 || !sessionResp.body) {
+    throw new Error("principal session unavailable after login: HTTP " + sessionResp.res.status)
+  }
+  if (isSessionExpired(responseSessionMeta(sessionResp.body))) {
+    throw new Error("principal login did not produce an active session")
+  }
+  const auth = buildPrincipalAuth(principal, sessionResp.body)
+  const ctx = {
+    principalID: pid,
+    principal,
+    sessionResp: sessionResp.body,
+    active: !!(opts && opts.activate),
+    auth,
+  }
+  if (ctx.active) {
+    activePrincipalID = pid
+    applyPrincipalAuth(principal, sessionResp.body)
+    ctx.auth = {
+      headers: activePrincipalHeaders,
+      cookies: activePrincipalCookies,
+      jar: activePrincipalCookieJar,
+      status: activePrincipalStatus,
+      expiresAt: activePrincipalExpiresAt,
+      autoLogin: activePrincipalAutoLogin,
+    }
+  }
+  return ctx
+}
+
+async function performPrincipalLogin(pid) {
+  return performPrincipalLoginFor(pid, { activate: true })
+}
+
 async function hackbotLogin(input) {
   const pid = String(input.principal_id || "").trim()
   if (!pid) throw new Error("hackbot_login: principal_id is required")
-  const p = await fetchPrincipal(pid)
-  const steps = Array.isArray(p.login_macro) ? p.login_macro : []
-  if (!steps.length) throw new Error("hackbot_login: principal has no login macro")
   const g = await gate("hackbot_login", { principal_id: pid })
   try {
-    const out = await bridgeCall("login", { steps })
-    const state = out.state || { cookies: [], storage: { origins: [] } }
-    const saved = await apiFetch("/api/principals/" + encodeURIComponent(pid) + "/session", {
-      method: "POST", body: JSON.stringify({ state }),
-    })
-    if (saved.res.status !== 201) throw new Error("principal session save failed: " + saved.text)
-    activePrincipalID = pid
-    activePrincipalCookies = (state.cookies || []).map(c => c.name + "=" + c.value).join("; ")
-    activePrincipalHeaders = {}
-    await finish(g.toolCallId, "completed", { principal_id: pid, session: saved.body }, "", null)
-    return { content: JSON.stringify({ ok: true, principal_id: pid, session: saved.body }) }
+    const { principal: p, sessionResp } = await performPrincipalLogin(pid)
+    if (!hasHeader(activePrincipalHeaders, "authorization") && String(p.auth_method || "").toLowerCase() === "bearer") {
+      console.error("hackbot: bearer principal has no Authorization token; capture localStorage token_storage_key or set headers")
+    }
+    const meta = responseSessionMeta(sessionResp) || {}
+    await finish(g.toolCallId, "completed", { principal_id: pid, session: meta }, "", null)
+    return { content: JSON.stringify({ ok: true, principal_id: pid, session: meta }) }
   } catch (e) {
     await finish(g.toolCallId, "failed", null, String(e && e.message ? e.message : e))
     throw e
@@ -618,15 +874,23 @@ async function hackbotLogin(input) {
 async function hackbotAs(input) {
   const pid = String(input.principal_id || "").trim()
   if (!pid) throw new Error("hackbot_as: principal_id is required")
-  const r = await apiFetch("/api/principals/" + encodeURIComponent(pid) + "/session")
+  const p = await fetchPrincipal(pid)
+  let r = await apiFetch("/api/principals/" + encodeURIComponent(pid) + "/session")
   if (r.res.status !== 200 || !r.body) throw new Error("principal session unavailable: " + r.text)
+  if (isSessionExpired(responseSessionMeta(r.body))) {
+    if (!p.auto_login) throw new Error("principal session is expired or inactive and auto_login is disabled")
+    const fresh = await performPrincipalLogin(pid)
+    r = { res: { status: 200 }, body: fresh.sessionResp, text: "" }
+  }
   const state = r.body.state || {}
-  await bridgeCall("use_session", { state })
+  await bridgeCall("use_session", { principal_id: pid, state })
+  browserReady.add(principalContextKey(pid))
   activePrincipalID = pid
-  activePrincipalCookies = (state.cookies || []).map(c => c.name + "=" + c.value).join("; ")
-  const h = state.headers && typeof state.headers === "object" ? state.headers : {}
-  activePrincipalHeaders = normalizeHeaders(h)
-  return { content: JSON.stringify({ ok: true, principal_id: pid }) }
+  applyPrincipalAuth(p, r.body)
+  if (!hasHeader(activePrincipalHeaders, "authorization") && String(p.auth_method || "").toLowerCase() === "bearer") {
+    console.error("hackbot: bearer principal has no Authorization token; capture localStorage token_storage_key or set headers")
+  }
+  return { content: JSON.stringify({ ok: true, principal_id: pid, auth_header: hasHeader(activePrincipalHeaders, "authorization") }) }
 }
 
 // ── plugin registration ─────────────────────────────────────────────────────
@@ -648,6 +912,9 @@ export default Plugin.define({
             url: { type: "string" },
             headers: { type: "object", additionalProperties: { type: "string" } },
             body: {},
+            auto_login: { type: "boolean" },
+            retry_on_auth: { type: "boolean" },
+            principal_id: { type: "string" },
           },
           required: ["url"],
           additionalProperties: false,
@@ -669,13 +936,15 @@ export default Plugin.define({
         execute: runCommand,
       })
 
-      if (AGENT_ROLE === "worker" && BROWSER_URL) {
+      if (AGENT_ROLE === "worker") {
         editor.add({
           name: "hackbot_login",
-          description: "Run the stored login macro for a principal, capture cookies/storageState into Hackbot (encrypted) and make it active. Input: {principal_id}.",
+          description: "Run the server-side login for a principal, store the encrypted session, and make it active. Credentials never leave the service. Input: {principal_id}.",
           input: { type: "object", properties: { principal_id: { type: "string" } }, required: ["principal_id"], additionalProperties: false },
           options: { codemode: false }, execute: hackbotLogin,
         })
+      }
+      if (AGENT_ROLE === "worker" && BROWSER_URL) {
         editor.add({
           name: "hackbot_as",
           description: "Switch the active browser/HTTP identity to a stored principal for subsequent calls. Input: {principal_id}.",
@@ -683,6 +952,7 @@ export default Plugin.define({
           options: { codemode: false }, execute: hackbotAs,
         })
       }
+
 
       editor.add({
         name: "hackbot_record_finding",
@@ -694,6 +964,8 @@ export default Plugin.define({
             severity: { type: "string", enum: ["info", "low", "medium", "high", "critical"] },
             poc: {},
             evidence_id: { type: "string" },
+            endpoint: { type: "string" }, method: { type: "string" }, path: { type: "string" },
+            param: { type: "string" }, vulnerability_class: { type: "string" },
             asset_ids: { type: "array", items: { type: "string" } },
           },
           required: ["title", "severity"],
@@ -731,6 +1003,36 @@ export default Plugin.define({
 
       // Phase 6: registry tools are registered per enabled task snapshot.
       if (AGENT_ROLE === "worker") {
+        editor.add({
+          name: "hackbot_endpoint_import",
+          description: "Import endpoint records into the current engagement through the gate. Input: {source, records[]}.",
+          input: { type: "object", properties: { source: { type: "string", enum: ["httpx","katana","nuclei","openapi","graphql","js"] }, records: { type: "array", items: {} } }, required: ["source","records"], additionalProperties: false },
+          options: { codemode: false },
+          execute: async (input) => {
+            const g = await gate("hackbot_endpoint_import", { source: input.source, count: (input.records || []).length })
+            try {
+              const r = await apiFetch("/api/tasks/" + TASK_ID + "/endpoints/import", { method: "POST", body: JSON.stringify({ source: input.source, records: input.records }) })
+              if (!r.res.ok) throw new Error("endpoint import failed: " + r.text)
+              await finish(g.toolCallId, "completed", r.body, "", null)
+              return { content: JSON.stringify(r.body) }
+            } catch (e) { await finish(g.toolCallId, "failed", null, String(e && e.message ? e.message : e)); throw e }
+          },
+        })
+        editor.add({
+          name: "hackbot_verify_finding",
+          description: "Run the fixed 2-of-2 verifier for a finding through the gate.",
+          input: { type: "object", properties: { finding_id: { type: "string" }, principal_id: { type: "string" }, expect: { type: "string", enum: ["same","different"] }, mode: { type: "string", enum: ["normalized","exact","status"] } }, required: ["finding_id"], additionalProperties: false },
+          options: { codemode: false },
+          execute: async (input) => {
+            const g = await gate("hackbot_verify_finding", { finding_id: input.finding_id, principal_id: input.principal_id || "", expect: input.expect || "", mode: input.mode || "" })
+            try {
+              const r = await apiFetch("/api/findings/" + encodeURIComponent(input.finding_id) + "/verify", { method: "POST", body: JSON.stringify({ principal_id: input.principal_id || undefined, expect: input.expect || undefined, mode: input.mode || undefined }) })
+              if (!r.res.ok) throw new Error("verify failed: " + r.text)
+              await finish(g.toolCallId, "completed", r.body, "", null)
+              return { content: JSON.stringify(r.body) }
+            } catch (e) { await finish(g.toolCallId, "failed", null, String(e && e.message ? e.message : e)); throw e }
+          },
+        })
         for (const spec of REGISTRY_TOOLS) {
           if (!spec || !spec.name) continue
           const inv = parseInvocation(spec.invocation)
@@ -742,13 +1044,17 @@ export default Plugin.define({
               input: {
                 type: "object",
                 properties: {
-                  action: { type: "string", enum: ["navigate", "screenshot", "get_dom_text", "click", "fill", "wait_for", "get_console_logs", "get_network_requests", "get_har"] },
+                  action: { type: "string", enum: ["navigate", "screenshot", "get_dom_text", "click", "fill", "upload", "wait_for", "get_console_logs", "get_network_requests", "get_har"] },
                   url: { type: "string" },
                   selector: { type: "string" },
                   value: { type: "string" },
                   text: { type: "string" },
+                  filename: { type: "string" },
+                  mime_type: { type: "string" },
+                  content_b64: { type: "string" },
                   full_page: { type: "boolean" },
                   timeout_ms: { type: "number" },
+                  principal_id: { type: "string" },
                 },
                 required: ["action"],
                 additionalProperties: false,

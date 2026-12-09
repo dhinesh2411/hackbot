@@ -207,8 +207,9 @@ func (s *Server) engagementReportMarkdown(w http.ResponseWriter, r *http.Request
 			}
 			fmt.Fprintf(&b, "### %d. %s\n\n", i+1, f.Title)
 			fmt.Fprintf(&b, "- Status: `%s`\n- Task: %s (`%s`)\n- Finding ID: `%s`\n", f.Status, t.Goal, t.ID, f.ID)
+			s.appendFindingContext(&b, f)
 			if f.Evidence != nil {
-				fmt.Fprintf(&b, "- Evidence: `%s %s`", f.Evidence.Method, f.Evidence.URL)
+				fmt.Fprintf(&b, "- Evidence: `%s %s`", f.Evidence.Method, redactURLString(f.Evidence.URL))
 				if f.Evidence.SHA256 != "" {
 					fmt.Fprintf(&b, " — sha256 `%s`", f.Evidence.SHA256)
 				}
@@ -219,16 +220,16 @@ func (s *Server) engagementReportMarkdown(w http.ResponseWriter, r *http.Request
 				fmt.Fprintf(&b, "%d. `%s` — %s\n", j+1, st.Kind, strings.ReplaceAll(st.Text, "\n", " "))
 			}
 			b.WriteString("\n")
-			if poc := fencedJSON(f.PoC, 24<<10); poc != "" {
+			if poc := fencedJSON(redactJSON(f.PoC), 24<<10); poc != "" {
 				b.WriteString("**PoC**\n\n")
 				b.WriteString(poc)
 				b.WriteString("\n\n")
 			}
 			if f.Evidence != nil {
 				b.WriteString("**Evidence request**\n\n")
-				b.WriteString(orNone(fencedJSON(f.Evidence.Request, 24<<10)))
+				b.WriteString(orNone(fencedJSON(redactJSON(f.Evidence.Request), 24<<10)))
 				b.WriteString("\n\n**Evidence response**\n\n")
-				b.WriteString(orNone(fencedJSON(f.Evidence.Response, 24<<10)))
+				b.WriteString(orNone(fencedJSON(redactJSON(f.Evidence.Response), 24<<10)))
 				b.WriteString("\n\n")
 			}
 		}

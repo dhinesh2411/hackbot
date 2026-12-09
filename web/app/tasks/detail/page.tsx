@@ -203,7 +203,7 @@ export default function TaskDetailPage() {
           </div>
           {coverageNote ? <div className="notice">{coverageNote}</div> : null}
           <Card>
-            <div className="row"><h2 style={{ margin: 0 }}>Coverage completion</h2><div className="spacer" /><span className="mono">{task.data.coverage_percent.toFixed(1)}% ({task.data.coverage_tested}/{task.data.coverage_total} assets tested)</span></div>
+            <div className="row"><h2 style={{ margin: 0 }}>Coverage completion</h2><div className="spacer" /><span className="mono">{task.data.coverage_percent.toFixed(1)}% ({task.data.coverage_tested}/{task.data.coverage_total} assets) · matrix {(task.data.matrix_percent || 0).toFixed(1)}% ({task.data.matrix_tested || 0}/{task.data.matrix_total || 0})</span></div>
             <Progress value={task.data.coverage_tested} max={task.data.coverage_total || 1} />
             <p className="help">Completion = tested assets / total known assets from the Phase 3 anchors. When new assets are discovered the denominator grows and the percentage may drop; the inline note explains the adjustment.</p>
           </Card>

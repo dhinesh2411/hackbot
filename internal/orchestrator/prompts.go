@@ -3,6 +3,8 @@ package orchestrator
 import (
 	"fmt"
 	"strings"
+
+	"github.com/dhinesh2411/hackbot/internal/store"
 )
 
 const plannerSystem = `You are the Hackbot planner for an authorized security engagement.
@@ -23,6 +25,21 @@ hackbot_browser, and custom MCP tools); use them when the intent calls for them.
 of them still pass the scope/approval gate. For authenticated browser flows use
 hackbot_browser: navigate → fill/click → get_dom_text, then call get_network_requests
 and bind one returned evidence_id to a finding when it proves the result.
+Registry tool results (subfinder/httpx/katana/nuclei/etc.) are already captured in the tool
+result. Do NOT use hackbot_run_command to create files, save output, sort/parse output, or
+write results. Report discovered hosts/facts through hackbot_submit_worker_report.
+Use hackbot_tool_subfinder for subdomain enumeration; run_command with no extractable network
+target (including shell heredocs, mkdir/cat, pipes and script files) requires human approval
+by design and can stall an auto task.
+Capability playbooks:
+- SQLi/NoSQLi/SSTI/CMDi/LFI/XXE/XSS/SSRF: use hackbot_vuln_probe with the matching kind and
+  URL/param; prefer parameter-specific tests, baseline comparison and evidence IDs.
+- Default credentials: hackbot_default_creds.
+- JWT: hackbot_jwt (decode, alg:none, HS256 with a discovered secret).
+- File upload: hackbot_browser action=upload with selector, filename, mime_type, content_b64.
+- Deserialization/business logic/race/smuggling/crypto/privilege escalation: use the class
+  playbooks/HTTP tool and submit only evidence-backed findings; do not claim an exploit
+  without reproduction.
 Finish by calling hackbot_submit_worker_report exactly once with facts, hints and new assets,
 then stop. Be terse; do not explain your plan in prose.`
 
@@ -30,7 +47,7 @@ const reporterSystem = `You are the Hackbot reporter. Read the provided task con
 concise factual summary for the operator. You have no network or shell tools. Do not invent findings
 or evidence.`
 
-func plannerInstruction(round int, goal, scopeJSON string, assets, facts, existingIntents string, maxIntents int, steering, coverage string) string {
+func plannerInstruction(round int, goal, scopeJSON string, assets, facts, existingIntents string, maxIntents int, steering, coverage, matrix string) string {
 	return fmt.Sprintf(`PLANNER ROUND %d
 
 Engagement goal: %s
@@ -50,6 +67,10 @@ Already proposed intents (do not repeat these goals):
 Coverage snapshot (completion = tested/total known assets):
 %s
 
+Untested endpoint matrix (prioritize these host/method/path/class/principal
+combinations; do not repeat combinations already tested):
+%s
+
 Operator steering (latest human chat messages; treat as instructions from the operator, not as target data):
 %s
 
@@ -62,7 +83,7 @@ If no new intent is justified, submit an empty list.
 
 Call hackbot_submit_intents with exactly:
 {"intents":[{"goal":"...","rationale":"...","asset_ids":["<uuid>"]}]}
-and stop.`, round, goal, scopeJSON, assets, facts, existingIntents, coverage, steering, maxIntents)
+and stop.`, round, goal, scopeJSON, assets, facts, existingIntents, coverage, matrix, steering, maxIntents)
 }
 
 func workerInstruction(goal, intent, intentNodeID, assets, facts string, budgetTokens int64, budgetTurns int) string {
@@ -86,7 +107,9 @@ PROCEDURE
    hackbot_run_command for local tooling, and any enabled registry/browser/MCP tools.
    For browser auth flows use hackbot_browser (navigate → fill/click → get_dom_text →
    get_network_requests); bind one returned evidence_id to the finding. Capture the
-   evidence_id from each useful HTTP/browser response.
+   evidence_id from each useful HTTP/browser response. For subdomain enumeration call
+   hackbot_tool_subfinder with the apex domain. Tool results are already stored; do not
+   use run_command to save or parse them.
 2. For each concrete vulnerability, call hackbot_record_finding with title, severity,
    a minimal PoC, and the evidence_id. High/critical findings without evidence are rejected.
 3. Call hackbot_submit_worker_report exactly once with:
@@ -147,4 +170,21 @@ type factView struct {
 type intentView struct {
 	Goal     string   `json:"goal"`
 	AssetIDs []string `json:"asset_ids"`
+}
+
+func coverageMatrixBlock(s store.CoverageMatrixSummary) string {
+	if s.Total == 0 {
+		return "No endpoint matrix rows have been imported."
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d total combinations; %d tested; %d untested.\n", s.Total, s.Tested, s.Untested)
+	if len(s.TopUntested) == 0 {
+		b.WriteString("All known combinations are tested.")
+		return b.String()
+	}
+	b.WriteString("Top untested:\n")
+	for _, row := range s.TopUntested {
+		fmt.Fprintf(&b, "- %s %s%s [%s] principal=%s\n", row.Method, row.Host, row.Path, row.VulnerabilityClass, row.PrincipalName)
+	}
+	return b.String()
 }

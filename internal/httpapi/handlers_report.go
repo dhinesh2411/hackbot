@@ -2,11 +2,15 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
+
+	"github.com/dhinesh2411/hackbot/internal/model"
 )
 
 func (s *Server) reportMarkdown(w http.ResponseWriter, r *http.Request) {
@@ -71,8 +75,9 @@ func (s *Server) reportMarkdown(w http.ResponseWriter, r *http.Request) {
 		if f.NodeID != nil {
 			fmt.Fprintf(&b, "- Graph node: `%s`\n", *f.NodeID)
 		}
+		s.appendFindingContext(&b, f)
 		if f.Evidence != nil {
-			fmt.Fprintf(&b, "- Evidence: `%s %s`", f.Evidence.Method, f.Evidence.URL)
+			fmt.Fprintf(&b, "- Evidence: `%s %s`", f.Evidence.Method, redactURLString(f.Evidence.URL))
 			if f.Evidence.SHA256 != "" {
 				fmt.Fprintf(&b, " (sha256 `%s`)", f.Evidence.SHA256)
 			}
@@ -86,16 +91,16 @@ func (s *Server) reportMarkdown(w http.ResponseWriter, r *http.Request) {
 			}
 			b.WriteString("\n")
 		}
-		if poc := fencedJSON(f.PoC, 32<<10); poc != "" {
+		if poc := fencedJSON(redactJSON(f.PoC), 32<<10); poc != "" {
 			b.WriteString("**PoC**\n\n")
 			b.WriteString(poc)
 			b.WriteString("\n\n")
 		}
 		if f.Evidence != nil {
 			b.WriteString("**Captured request**\n\n")
-			b.WriteString(orNone(fencedJSON(f.Evidence.Request, 32<<10)))
+			b.WriteString(orNone(fencedJSON(redactJSON(f.Evidence.Request), 32<<10)))
 			b.WriteString("\n\n**Captured response**\n\n")
-			b.WriteString(orNone(fencedJSON(f.Evidence.Response, 32<<10)))
+			b.WriteString(orNone(fencedJSON(redactJSON(f.Evidence.Response), 32<<10)))
 			b.WriteString("\n\n")
 		}
 	}
@@ -139,4 +144,30 @@ func orNone(s string) string {
 		return "_not captured_"
 	}
 	return s
+}
+
+// appendFindingContext adds the principal and endpoint derived from evidence.
+// Verification status is intentionally deferred until the finding model carries
+// the verification columns.
+func (s *Server) appendFindingContext(b *strings.Builder, f model.FindingDetail) {
+	if f.VerificationStatus != "" && f.VerificationStatus != "unverified" {
+		fmt.Fprintf(b, "- Verification: %s", f.VerificationStatus)
+		if f.VerificationReason != "" {
+			fmt.Fprintf(b, " (%s)", f.VerificationReason)
+		}
+		b.WriteString("\n")
+	}
+	if f.Fingerprint != "" {
+		fmt.Fprintf(b, "- Fingerprint: `%s`\n", f.Fingerprint)
+	}
+	if f.PrincipalID != nil {
+		if p, err := s.store.GetPrincipal(context.Background(), *f.PrincipalID); err == nil {
+			fmt.Fprintf(b, "- Principal: %s (%s)\n", p.Name, p.RoleLabel)
+		}
+	}
+	if f.Evidence != nil {
+		if u, err := url.Parse(f.Evidence.URL); err == nil && u.Host != "" {
+			fmt.Fprintf(b, "- Endpoint: `%s %s%s`\n", f.Evidence.Method, u.Host, u.Path)
+		}
+	}
 }

@@ -80,6 +80,7 @@ func TestMain(m *testing.M) {
 
 	// Point the env helper at the httptest server.
 	testBaseURL = ts.URL
+	cfg.APIURL = ts.URL
 	code := m.Run()
 	pool.Close()
 	cleanup()

@@ -888,3 +888,66 @@ create a `hackbot_browser_request` tool call with status `scope_blocked`, a
 denied `browser_scope_gate` approval row and an SSE `scope_violation` event.
 The bridge must abort the request on deny and fails closed if this callback is
 unavailable.
+
+## Phase 8c
+
+`POST /api/tasks/{id}/endpoints/import` imports endpoint records for the task's engagement (service/admin). Principals accept write-only `headers` and `token_storage_key`; responses expose `header_names` only. Human offense/DFIR session GET is redacted to cookie names/storage origins; service/admin receive state and static headers. Findings accept optional endpoint/method/path/param/vulnerability_class and expose derived endpoint/method/path/fingerprint. `POST /api/findings/{id}/verify` accepts `{mode,principal_id,expect}`; attempts/verification fields are returned.
+
+## Phase 8e-1a — server-side principal login
+
+Principals accept write-only credential and login fields: `username`,
+`password`, `totp_secret`, `login_url`, `login_strategy`, `success_selector`,
+`success_url_contains`, `failure_selector`, `auto_login`, `username_field`,
+`password_field`, `token_json_path`, and `session_ttl_seconds`. Credential
+values are AES-GCM encrypted and never returned; responses expose only
+`has_username`, `has_password`, and `has_totp`. PATCH credentials use
+nil = unchanged, `""` = clear, value = set.
+
+`POST /api/principals/{id}/login` is service/admin only. Body:
+`{task_id?,session_id?,verify_login?}`. It validates `login_url` against the
+engagement scope, performs `http_json`, `http_form`, `basic`, or `browser` in
+this slice, stores the encrypted session, and returns
+`{ok,session:{captured_at,expires_at,status}}`. No session state or credentials
+are returned. `http_form` uses a fresh cookie jar, parses the first form's
+hidden CSRF fields, and only posts after the action URL passes scope. Basic
+stores the header offline by default; `verify_login:true` explicitly performs
+a scoped GET. `bearer` uses the encrypted static `Authorization` header, or
+the stored password as a Bearer token, without a network request; `cookie`
+uses the encrypted static `Cookie` header. Neither requires `login_url`.
+`browser` resolves `{{username}}`/`{{password}}` in step URLs and
+values, resolves `{{totp}}` only in values and in `totp` step actions, requires
+the corresponding vault secret (otherwise `totp_not_configured`), rejects
+unresolved placeholders, validates every step URL against scope before calling
+the bridge, and stores only the bridge's cookies/storageState. Other strategies
+return `strategy_not_implemented`; the endpoint rate-limits to 3 attempts per
+principal per 5 minutes. Login events store strategy/result/reason and task
+metadata only. `POST /api/principals/{id}/test-login`
+uses the same service and returns only session metadata.
+
+`POST /api/principals/{id}/session/refresh` is service/admin only. Body:
+`{cookies,headers}`. It merges rotated cookies/headers into the latest encrypted
+session state, keeps storageState, updates `expires_at`/`status=active`/
+`last_used_at`, and returns only session metadata.
+
+`GET /api/principals/{id}/login-events?limit=50` is readable by offense/DFIR
+(and service/admin) and returns `{items:[{strategy,result,reason,task_id,
+created_at}],total}`. It never returns credentials, TOTP secrets, cookies,
+CSRF tokens, or session state.
+
+## Phase 8e-1b — skills and task-start planning
+
+`GET /api/skills?limit=&offset=&q=&tag=&enabled=` returns metadata only
+(`tags`, `category`, `license`, `version`, `content_chars`, `enabled`,
+`source_path`, `pack`) and never `content`/`files`. `GET /api/skills/{id}`
+returns the full skill for editing.
+
+`GET/PUT /api/engagements/{id}/skill-policy` reads/writes the engagement
+selection policy (`mode`, `max_worker`, `max_planner`, `max_reporter`,
+`max_chars`, `include`, `exclude`). Missing policy reads return
+`manual`/6/2/2/40000. Auto-selection stores `{skillID,reason,score}` on
+`task_role_skills`; task start snapshots all three roles once when policy mode
+is `auto` and no role skills exist.
+
+Planner prompts include a compact untested endpoint matrix summary
+(`host`, `method`, `path`, `vulnerability_class`, `principal_name`) so untested
+combinations are prioritized and tested combinations are not repeated.

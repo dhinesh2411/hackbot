@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -52,12 +54,10 @@ func normalizeEndpoint(source string, raw json.RawMessage) (store.EndpointImport
 	if method == "" {
 		method = "GET"
 	}
-	path := rawURL
+	host, path := "", ""
 	if u, err := url.Parse(rawURL); err == nil && u.Path != "" {
+		host = u.Host
 		path = u.Path
-		if u.RawQuery != "" {
-			path += "?" + u.RawQuery
-		}
 	}
 	if path == "" {
 		path = get("path", "route", "uri")
@@ -65,12 +65,27 @@ func normalizeEndpoint(source string, raw json.RawMessage) (store.EndpointImport
 	if path == "" {
 		return store.EndpointImport{}, errInvalidEndpoint
 	}
-	params := m["params"]
-	pb, _ := json.Marshal(params)
-	if len(pb) == 0 || string(pb) == "null" {
-		pb = []byte("[]")
+	paramSet := []any{}
+	if a, ok := m["params"].([]any); ok {
+		paramSet = append(paramSet, a...)
 	}
-	return store.EndpointImport{Method: method, Path: path, Source: source, DetectedTech: get("tech", "detected_tech", "webserver"), Params: pb, AuthRequired: strings.Contains(strings.ToLower(rawURL), "auth")}, nil
+	if u, err := url.Parse(rawURL); err == nil {
+		for k := range u.Query() {
+			paramSet = append(paramSet, k)
+		}
+	}
+	// unique scalar keys
+	seen := map[string]bool{}
+	uniq := []any{}
+	for _, v := range paramSet {
+		s := fmt.Sprint(v)
+		if s != "" && !seen[s] {
+			seen[s] = true
+			uniq = append(uniq, v)
+		}
+	}
+	pb, _ := json.Marshal(uniq)
+	return store.EndpointImport{Host: host, Method: method, Path: path, Source: source, DetectedTech: get("tech", "detected_tech", "webserver"), Params: pb, AuthRequired: false}, nil
 }
 
 var errInvalidEndpoint = &endpointErr{"endpoint record has no path"}
@@ -95,6 +110,11 @@ func (s *Server) importEndpoints(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, "too many records")
 		return
 	}
+	created, failed := s.importEndpointRecords(r.Context(), id, req)
+	writeJSON(w, http.StatusOK, map[string]any{"source": req.Source, "accepted": created, "failed": failed})
+}
+
+func (s *Server) importEndpointRecords(ctx context.Context, engagementID uuid.UUID, req endpointImportRequest) (int, []string) {
 	created := 0
 	failed := []string{}
 	for _, raw := range req.Records {
@@ -103,12 +123,38 @@ func (s *Server) importEndpoints(w http.ResponseWriter, r *http.Request) {
 			failed = append(failed, err.Error())
 			continue
 		}
-		if _, err := s.store.UpsertEndpoint(r.Context(), id, in); err == nil {
+		if _, err := s.store.UpsertEndpoint(ctx, engagementID, in); err == nil {
 			created++
 		} else {
 			failed = append(failed, err.Error())
 		}
 	}
+	return created, failed
+}
+
+func (s *Server) importTaskEndpoints(w http.ResponseWriter, r *http.Request) {
+	taskID, ok := parseUUIDParam(w, r, "id")
+	if !ok {
+		return
+	}
+	task, err := s.store.GetTask(r.Context(), taskID)
+	if err != nil {
+		s.storeErr(w, err, "task")
+		return
+	}
+	var req endpointImportRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if !model.Contains([]string{"httpx", "katana", "nuclei", "openapi", "graphql", "js"}, req.Source) {
+		writeValidation(w, "invalid source")
+		return
+	}
+	if len(req.Records) > 5000 {
+		writeValidation(w, "too many records")
+		return
+	}
+	created, failed := s.importEndpointRecords(r.Context(), task.EngagementID, req)
 	writeJSON(w, http.StatusOK, map[string]any{"source": req.Source, "accepted": created, "failed": failed})
 }
 func (s *Server) listEndpoints(w http.ResponseWriter, r *http.Request) {
@@ -129,6 +175,7 @@ type endpointTestRequest struct {
 	PrincipalID        *uuid.UUID `json:"principal_id"`
 	Result             string     `json:"result"`
 	EvidenceID         *uuid.UUID `json:"evidence_id"`
+	StatusCode         *int       `json:"status_code"`
 }
 
 func (s *Server) createEndpointTest(w http.ResponseWriter, r *http.Request) {
@@ -155,6 +202,12 @@ func (s *Server) createEndpointTest(w http.ResponseWriter, r *http.Request) {
 	if !model.Contains([]string{"untested", "tested_clean", "tested_vulnerable", "inconclusive"}, req.Result) {
 		writeValidation(w, "invalid result")
 		return
+	}
+	if req.StatusCode != nil && (*req.StatusCode == 401 || *req.StatusCode == 403) {
+		_ = s.store.SetEndpointAuthRequired(r.Context(), ep.ID, true)
+	}
+	if req.StatusCode != nil && *req.StatusCode == 200 {
+		_ = s.store.SetEndpointAuthRequired(r.Context(), ep.ID, false)
 	}
 	t, err := s.store.UpsertEndpointTest(r.Context(), ep.ID, req.VulnerabilityClass, req.PrincipalID, req.Result, req.EvidenceID)
 	if err != nil {
@@ -185,9 +238,42 @@ func (s *Server) coverageMatrix(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"endpoints": eps, "tests": tests, "principals": prs, "classes": vulnClasses})
 }
+
+type verifyFindingRequest struct {
+	Mode        string     `json:"mode"`
+	PrincipalID *uuid.UUID `json:"principal_id"`
+	Expect      string     `json:"expect"`
+}
+
 func (s *Server) verifyFinding(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseUUIDParam(w, r, "id")
 	if !ok {
+		return
+	}
+	var vr verifyFindingRequest
+	if r.ContentLength != 0 {
+		if !decodeJSON(w, r, &vr) {
+			return
+		}
+	}
+	mode := strings.ToLower(strings.TrimSpace(vr.Mode))
+	if mode == "" {
+		mode = "normalized"
+	}
+	if mode != "normalized" && mode != "exact" && mode != "status" {
+		writeValidation(w, "mode must be normalized, exact or status")
+		return
+	}
+	expect := strings.ToLower(strings.TrimSpace(vr.Expect))
+	if expect == "" {
+		expect = "same"
+	}
+	if expect != "same" && expect != "different" {
+		writeValidation(w, "expect must be same or different")
+		return
+	}
+	if expect == "different" && vr.PrincipalID == nil {
+		writeValidation(w, "principal_id is required when expect=different")
 		return
 	}
 	f, err := s.store.GetFinding(r.Context(), id)
@@ -216,34 +302,30 @@ func (s *Server) verifyFinding(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, "evidence has no request URL")
 		return
 	}
-
-	token, err := s.ServiceToken()
-	if err != nil {
-		s.storeErr(w, err, "service token")
-		return
-	}
-
-	// Resolve the recorded principal context once; every reproduction uses it.
-	headers := map[string]string{}
-	for k, v := range sr.Headers {
-		headers[k] = v
-	}
-	if ev.PrincipalID != nil {
-		_, enc, err := s.store.LatestPrincipalSession(r.Context(), *ev.PrincipalID)
+	baseline := requestHeaders(sr.Headers)
+	applyPrincipal := func(pid *uuid.UUID) (map[string]string, string, error) {
+		h := map[string]string{}
+		for k, v := range baseline {
+			h[k] = v
+		}
+		if pid == nil {
+			return h, "", nil
+		}
+		ps, enc, err := s.store.LatestPrincipalSession(r.Context(), *pid)
 		if err != nil {
-			writeValidation(w, "finding principal has no captured session")
-			return
+			return nil, "", fmt.Errorf("principal has no captured session: %w", err)
 		}
 		stateRaw, err := s.cipher.Decrypt(enc)
 		if err != nil {
-			s.storeErr(w, err, "decrypt principal")
-			return
+			return nil, "", err
 		}
 		var state struct {
 			Cookies []struct{ Name, Value string } `json:"cookies"`
 			Headers map[string]string              `json:"headers"`
 		}
-		_ = json.Unmarshal([]byte(stateRaw), &state)
+		if err := json.Unmarshal([]byte(stateRaw), &state); err != nil {
+			return nil, "", err
+		}
 		var cookies []string
 		for _, c := range state.Cookies {
 			if c.Name != "" {
@@ -251,23 +333,76 @@ func (s *Server) verifyFinding(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(cookies) > 0 {
-			headers["Cookie"] = strings.Join(cookies, "; ")
+			h["Cookie"] = strings.Join(cookies, "; ")
 		}
 		for k, v := range state.Headers {
-			headers[k] = v
+			h[k] = v
 		}
+		return h, ps.ID.String(), nil
 	}
+	// Default verification uses the finding's recorded principal, same as 8b.
+	target := vr.PrincipalID
+	if target == nil && ev.PrincipalID != nil {
+		target = ev.PrincipalID
+	}
+	headers, targetSessionLabel, err := applyPrincipal(target)
+	if err != nil {
+		writeValidation(w, err.Error())
+		return
+	}
+	origStatus := 0
+	if ev.StatusCode != nil {
+		origStatus = *ev.StatusCode
+	} else {
+		var er struct {
+			Status int `json:"status"`
+		}
+		_ = json.Unmarshal(ev.Response, &er)
+		origStatus = er.Status
+	}
+	var origResp struct {
+		Status int    `json:"status"`
+		Body   string `json:"body"`
+	}
+	_ = json.Unmarshal(ev.Response, &origResp)
+	origBody := []byte(origResp.Body)
+	origNorm := hashNormalized(origStatus, origBody, contentTypeOf(requestHeaders(sr.Headers)))
+	origRaw := sha256Hex(origBody)
 
+	token, err := s.ServiceToken()
+	if err != nil {
+		s.storeErr(w, err, "service token")
+		return
+	}
 	attempts := []map[string]any{}
-	consistent := 0
+	okCount := 0
+	type sessionState struct {
+		id   uuid.UUID
+		ok   bool
+		done bool
+	}
+	verifierSessions := []sessionState{}
+	defer func() {
+		for _, st := range verifierSessions {
+			if st.done {
+				continue
+			}
+			status := "failed"
+			if st.ok {
+				status = "completed"
+			}
+			_ = s.store.FinishSession(context.Background(), st.id, status, "")
+		}
+	}()
 	for i := 0; i < 2; i++ {
-		// Every attempt gets its own fresh worker session.
 		sess, err := s.store.CreateSession(r.Context(), store.CreateSessionParams{TaskID: f.TaskID, AgentRole: "worker", ModelProfile: "verifier"})
 		if err != nil {
 			attempts = append(attempts, map[string]any{"attempt": i + 1, "error": "create verifier session: " + err.Error()})
 			continue
 		}
-		_ = s.store.StartSession(r.Context(), sess.ID, "verifier")
+		ss := sessionState{id: sess.ID}
+		verifierSessions = append(verifierSessions, ss)
+		_ = s.store.StartSession(r.Context(), sess.ID, "verifier-"+sess.ID.String())
 		gateBody := map[string]any{"session_id": sess.ID, "tool_name": "hackbot_http_request",
 			"input": map[string]any{"method": sr.Method, "url": sr.URL, "headers": headers, "body": rawBodyValue(sr.Body)}}
 		status, gateResp, err := s.apiJSON(r.Context(), token, http.MethodPost, fmt.Sprintf("/api/tasks/%s/tool-calls", f.TaskID), gateBody)
@@ -278,6 +413,8 @@ func (s *Server) verifyFinding(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			attempts = append(attempts, map[string]any{"attempt": i + 1, "session_id": sess.ID, "decision": decision, "error": err.Error()})
+			verifierSessions[len(verifierSessions)-1].done = true
+			_ = s.store.FinishSession(r.Context(), sess.ID, "failed", err.Error())
 			continue
 		}
 		switch status {
@@ -285,9 +422,11 @@ func (s *Server) verifyFinding(w http.ResponseWriter, r *http.Request) {
 			decision = fmt.Sprint(gateResp["decision"])
 		case http.StatusAccepted:
 			decision = "pending_approval"
-			attempts = append(attempts, map[string]any{"attempt": i + 1, "session_id": sess.ID, "tool_call_id": toolCallID, "decision": decision, "approval_id": gateResp["approval_id"]})
+			attempts = append(attempts, map[string]any{"attempt": i + 1, "session_id": sess.ID, "tool_call_id": toolCallID, "decision": decision, "approval_id": gateResp["approval_id"], "target_principal": targetSessionLabel})
 			raw, _ := json.Marshal(attempts)
 			_ = s.store.SetFindingVerification(r.Context(), id, "unverified", "verification paused: reproduction requires human approval", raw)
+			verifierSessions[len(verifierSessions)-1].done = true
+			_ = s.store.FinishSession(r.Context(), sess.ID, "failed", "verification paused for approval")
 			writeJSON(w, http.StatusOK, map[string]any{"finding_id": id, "verification_status": "unverified", "verification_reason": "verification paused: reproduction requires human approval", "attempts": attempts, "threshold": "2-of-2"})
 			return
 		case http.StatusForbidden:
@@ -296,10 +435,11 @@ func (s *Server) verifyFinding(w http.ResponseWriter, r *http.Request) {
 			decision = fmt.Sprintf("gate_http_%d", status)
 		}
 		if status != http.StatusOK {
-			attempts = append(attempts, map[string]any{"attempt": i + 1, "session_id": sess.ID, "tool_call_id": toolCallID, "decision": decision})
+			attempts = append(attempts, map[string]any{"attempt": i + 1, "session_id": sess.ID, "tool_call_id": toolCallID, "decision": decision, "target_principal": targetSessionLabel})
+			verifierSessions[len(verifierSessions)-1].done = true
+			_ = s.store.FinishSession(r.Context(), sess.ID, "failed", "gate "+decision)
 			continue
 		}
-		// Gate approved; execute exactly the gated request.
 		var rdr io.Reader
 		if body := rawBodyValue(sr.Body); body != nil {
 			b, _ := json.Marshal(body)
@@ -316,32 +456,139 @@ func (s *Server) verifyFinding(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		start := time.Now()
-		resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(httpReq)
+		client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		resp, err := client.Do(httpReq)
 		if err != nil {
-			attempts = append(attempts, map[string]any{"attempt": i + 1, "session_id": sess.ID, "tool_call_id": toolCallID, "decision": decision, "error": err.Error()})
+			attempts = append(attempts, map[string]any{"attempt": i + 1, "session_id": sess.ID, "tool_call_id": toolCallID, "decision": decision, "error": err.Error(), "target_principal": targetSessionLabel})
+			verifierSessions[len(verifierSessions)-1].done = true
+			_ = s.store.FinishSession(r.Context(), sess.ID, "failed", err.Error())
 			continue
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
 		resp.Body.Close()
-		h := sha256.Sum256(body)
-		sc := resp.StatusCode
+		norm := hashNormalized(resp.StatusCode, body, resp.Header.Get("Content-Type"))
+		rawHash := sha256Hex(body)
+		sim := bodySimilarity(origBody, body)
+		attempt := map[string]any{"attempt": i + 1, "session_id": sess.ID, "tool_call_id": toolCallID, "decision": decision,
+			"status": resp.StatusCode, "raw_sha256": rawHash, "normalized_sha256": norm, "body_length": len(body),
+			"similarity": sim, "target_principal_id": target, "target_principal": targetSessionLabel,
+			"evidence_id": nil, "latency_ms": time.Since(start).Milliseconds()}
 		reqPayload, _ := json.Marshal(map[string]any{"method": sr.Method, "url": sr.URL, "headers": headers, "body": rawBodyValue(sr.Body)})
 		respPayload, _ := json.Marshal(map[string]any{"status": resp.StatusCode, "body": string(body)})
-		verEv, _ := s.store.CreateEvidence(r.Context(), store.CreateEvidenceParams{TaskID: &f.TaskID, PrincipalID: ev.PrincipalID, Request: reqPayload, Response: respPayload, Method: sr.Method, URL: sr.URL, StatusCode: &sc, Source: "tool"})
-		attempts = append(attempts, map[string]any{"attempt": i + 1, "session_id": sess.ID, "tool_call_id": toolCallID, "decision": decision, "status": resp.StatusCode, "sha256": hex.EncodeToString(h[:]), "evidence_id": verEv.ID, "latency_ms": time.Since(start).Milliseconds()})
-		if i > 0 && attempts[i-1]["status"] == attempts[i]["status"] && attempts[i-1]["sha256"] == attempts[i]["sha256"] {
-			consistent = 1
+		sc := resp.StatusCode
+		verEv, _ := s.store.CreateEvidence(r.Context(), store.CreateEvidenceParams{TaskID: &f.TaskID, PrincipalID: target, Request: reqPayload, Response: respPayload, Method: sr.Method, URL: sr.URL, StatusCode: &sc, Source: "tool"})
+		attempt["evidence_id"] = verEv.ID
+		attempts = append(attempts, attempt)
+		// Matcher: compare each attempt to baseline; also require 2 attempts.
+		okMatch := false
+		switch mode {
+		case "exact":
+			okMatch = string(rawHash) == string(origRaw)
+		case "status":
+			okMatch = resp.StatusCode == origStatus
+		default:
+			okMatch = string(norm) == string(origNorm)
+		}
+		// expect only applies to an explicitly different principal. Without a
+		// principal override, the selected matcher mode is authoritative.
+		if vr.PrincipalID != nil {
+			if expect == "different" {
+				okMatch = !(resp.StatusCode == origStatus && string(norm) == string(origNorm) && sim >= 0.98)
+			} else {
+				okMatch = resp.StatusCode == origStatus && string(norm) == string(origNorm)
+			}
+		}
+		if okMatch {
+			okCount++
+		}
+		if okMatch {
+			verifierSessions[len(verifierSessions)-1].ok = true
+		}
+		verifierSessions[len(verifierSessions)-1].done = true
+		if okMatch {
+			_ = s.store.FinishSession(r.Context(), sess.ID, "completed", "")
+		} else {
+			_ = s.store.FinishSession(r.Context(), sess.ID, "failed", "matcher did not match baseline")
 		}
 	}
 	status := "failed"
-	reason := "reproduction did not reach 2-of-2 consistency"
-	if consistent == 1 && len(attempts) == 2 {
+	reason := "reproduction did not satisfy the selected " + mode + " matcher 2-of-2"
+	if okCount == 2 {
 		status = "eligible"
-		reason = "2-of-2 consistent reproductions"
+		reason = "2-of-2 baseline matches (" + mode + ", expect=" + expect + ")"
 	}
 	raw, _ := json.Marshal(attempts)
 	_ = s.store.SetFindingVerification(r.Context(), id, status, reason, raw)
-	writeJSON(w, http.StatusOK, map[string]any{"finding_id": id, "verification_status": status, "verification_reason": reason, "attempts": attempts, "threshold": "2-of-2"})
+	writeJSON(w, http.StatusOK, map[string]any{"finding_id": id, "verification_status": status, "verification_reason": reason, "attempts": attempts, "threshold": "2-of-2", "mode": mode, "expect": expect})
+}
+
+func requestHeaders(in map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+func sha256Hex(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+
+func hashNormalized(status int, body []byte, contentType string) string {
+	n := normalizeBody(body, contentType)
+	h := sha256.Sum256([]byte(fmt.Sprintf("%d\n%s", status, n)))
+	return hex.EncodeToString(h[:])
+}
+func normalizeBody(body []byte, contentType string) string {
+	s := string(body)
+	if strings.Contains(strings.ToLower(contentType), "json") {
+		var v any
+		if json.Unmarshal(body, &v) == nil {
+			v = dropVolatile(v)
+			b, _ := json.Marshal(v)
+			return string(b)
+		}
+	}
+	// form-encoded
+	if strings.Contains(strings.ToLower(contentType), "application/x-www-form-urlencoded") {
+		q, _ := url.ParseQuery(s)
+		for k := range q {
+			if volatileKey(k) {
+				q.Del(k)
+			}
+		}
+		return q.Encode()
+	}
+	// hidden inputs in HTML
+	re := regexp.MustCompile(`(?is)(<input[^>]*type=["']?hidden["']?[^>]*>)`)
+	s = re.ReplaceAllStringFunc(s, func(tag string) string {
+		n := regexp.MustCompile(`(?is)name=["']([^"']+)`).FindStringSubmatch(tag)
+		if len(n) == 2 && volatileKey(n[1]) {
+			return regexp.MustCompile(`(?is)value=["'][^"']*["']`).ReplaceAllString(tag, `value=""`)
+		}
+		return tag
+	})
+	return s
+}
+func volatileKey(k string) bool {
+	return regexp.MustCompile(`(?i)(csrf|xsrf|token|nonce|timestamp|request[_-]?id|trace[_-]?id)`).MatchString(k)
+}
+func dropVolatile(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			if volatileKey(k) {
+				delete(x, k)
+			} else {
+				x[k] = dropVolatile(val)
+			}
+		}
+		return x
+	case []any:
+		for i := range x {
+			x[i] = dropVolatile(x[i])
+		}
+		return x
+	default:
+		return v
+	}
 }
 
 func fingerprintFor(endpoint, method, path, param, class string) string {
@@ -363,4 +610,13 @@ func (s *Server) findingContributions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
+func contentTypeOf(h map[string]string) string {
+	for k, v := range h {
+		if strings.EqualFold(k, "content-type") {
+			return v
+		}
+	}
+	return ""
 }

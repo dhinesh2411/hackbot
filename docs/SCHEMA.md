@@ -517,3 +517,10 @@ binding.
 
 Coverage completion is derived from the existing Phase 3 coverage data; no new
 denominator table. `TaskDetail` exposes raw tested/total and percent.
+
+## Phase 8c (migration 0016)
+
+- `findings.principal_id` (nullable FK).
+- `endpoints.host`, `endpoints.asset_id`, host-aware unique `(engagement_id,host,method,path)` after safe backfill.
+- `endpoint_tests.principal_key` generated column and unique `(endpoint_id,vulnerability_class,principal_key)`; principal FK ON DELETE CASCADE.
+- `principals.static_headers_encrypted`, `principals.token_storage_key`.

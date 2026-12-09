@@ -126,17 +126,40 @@ type TaskDetail struct {
 	CoverageTotal    int64                `json:"coverage_total"`
 	CoverageTested   int64                `json:"coverage_tested"`
 	CoveragePercent  float64              `json:"coverage_percent"`
+	MatrixTotal      int                  `json:"matrix_total"`
+	MatrixTested     int                  `json:"matrix_tested"`
+	MatrixPercent    float64              `json:"matrix_percent"`
 }
 
 // Principal is an engagement-scoped identity used for authenticated testing.
 type Principal struct {
-	ID           uuid.UUID       `json:"id"`
-	EngagementID uuid.UUID       `json:"engagement_id"`
-	Name         string          `json:"name"`
-	RoleLabel    string          `json:"role_label"`
-	AuthMethod   string          `json:"auth_method"`
-	LoginMacro   json.RawMessage `json:"login_macro"`
-	CreatedAt    time.Time       `json:"created_at"`
+	ID                     uuid.UUID       `json:"id"`
+	EngagementID           uuid.UUID       `json:"engagement_id"`
+	Name                   string          `json:"name"`
+	RoleLabel              string          `json:"role_label"`
+	AuthMethod             string          `json:"auth_method"`
+	LoginMacro             json.RawMessage `json:"login_macro"`
+	TokenStorageKey        string          `json:"token_storage_key"`
+	HeaderNames            []string        `json:"header_names"`
+	LoginMacroSteps        int             `json:"login_macro_steps"`
+	StaticHeadersEncrypted []byte          `json:"-"`
+	UsernameEncrypted      []byte          `json:"-"`
+	PasswordEncrypted      []byte          `json:"-"`
+	TOTPSecretEncrypted    []byte          `json:"-"`
+	LoginURL               string          `json:"login_url"`
+	LoginStrategy          string          `json:"login_strategy"`
+	SuccessSelector        string          `json:"success_selector"`
+	SuccessURLContains     string          `json:"success_url_contains"`
+	FailureSelector        string          `json:"failure_selector"`
+	AutoLogin              bool            `json:"auto_login"`
+	UsernameField          string          `json:"username_field"`
+	PasswordField          string          `json:"password_field"`
+	TokenJSONPath          string          `json:"token_json_path"`
+	SessionTTLSeconds      int             `json:"session_ttl_seconds"`
+	HasUsername            bool            `json:"has_username"`
+	HasPassword            bool            `json:"has_password"`
+	HasTOTP                bool            `json:"has_totp"`
+	CreatedAt              time.Time       `json:"created_at"`
 }
 
 // PrincipalSession is encrypted at rest; the decrypted state is only returned
@@ -146,18 +169,74 @@ type PrincipalSession struct {
 	PrincipalID uuid.UUID  `json:"principal_id"`
 	CapturedAt  time.Time  `json:"captured_at"`
 	ExpiresAt   *time.Time `json:"expires_at"`
+	Status      string     `json:"status"`
+	LastUsedAt  *time.Time `json:"last_used_at"`
+	LoginCount  int        `json:"login_count"`
+}
+
+// PrincipalLoginEvent is metadata about one login attempt. It deliberately
+// has no credential, cookie, CSRF, or session-state fields.
+type PrincipalLoginEvent struct {
+	ID          uuid.UUID  `json:"-"`
+	PrincipalID uuid.UUID  `json:"-"`
+	TaskID      *uuid.UUID `json:"task_id"`
+	Strategy    string     `json:"strategy"`
+	Result      string     `json:"result"`
+	Reason      string     `json:"reason"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
+// SkillMetadata is the list/search projection: it deliberately has no
+// content or files.
+type SkillMetadata struct {
+	ID           uuid.UUID `json:"id"`
+	Name         string    `json:"name"`
+	Description  string    `json:"description"`
+	Source       string    `json:"source"`
+	Tags         []string  `json:"tags"`
+	Category     string    `json:"category"`
+	License      string    `json:"license"`
+	Version      string    `json:"version"`
+	ContentChars int       `json:"content_chars"`
+	Enabled      bool      `json:"enabled"`
+	SourcePath   string    `json:"source_path"`
+	Pack         string    `json:"pack"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // Skill is a reusable instruction bundle. Files are optional supporting files.
 type Skill struct {
-	ID          uuid.UUID       `json:"id"`
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Source      string          `json:"source"`
-	Content     string          `json:"content"`
-	Files       json.RawMessage `json:"files"`
-	CreatedAt   time.Time       `json:"created_at"`
-	UpdatedAt   time.Time       `json:"updated_at"`
+	ID           uuid.UUID       `json:"id"`
+	Name         string          `json:"name"`
+	Description  string          `json:"description"`
+	Source       string          `json:"source"`
+	Content      string          `json:"content,omitempty"`
+	Files        json.RawMessage `json:"files,omitempty"`
+	Tags         []string        `json:"tags"`
+	Category     string          `json:"category"`
+	License      string          `json:"license"`
+	Version      string          `json:"version"`
+	ContentChars int             `json:"content_chars"`
+	ContentSHA   string          `json:"content_sha256"`
+	Enabled      bool            `json:"enabled"`
+	SourcePath   string          `json:"source_path,omitempty"`
+	Pack         string          `json:"pack"`
+	CreatedAt    time.Time       `json:"created_at"`
+	UpdatedAt    time.Time       `json:"updated_at"`
+}
+
+// SkillPolicy controls automatic skill selection for an engagement.
+type SkillPolicy struct {
+	ID           uuid.UUID `json:"id,omitempty"`
+	EngagementID uuid.UUID `json:"engagement_id"`
+	Mode         string    `json:"mode"`
+	MaxWorker    int       `json:"max_worker"`
+	MaxPlanner   int       `json:"max_planner"`
+	MaxReporter  int       `json:"max_reporter"`
+	MaxChars     int       `json:"max_chars"`
+	Include      []string  `json:"include"`
+	Exclude      []string  `json:"exclude"`
 }
 
 // AgentDefinition is a named custom agent configuration (draft-then-save).
@@ -231,20 +310,27 @@ type Evidence struct {
 }
 
 type Finding struct {
-	ID            uuid.UUID       `json:"id"`
-	TaskID        uuid.UUID       `json:"task_id"`
-	NodeID        *uuid.UUID      `json:"node_id"`
-	Title         string          `json:"title"`
-	Severity      string          `json:"severity"`
-	PoC           json.RawMessage `json:"poc"`
-	EvidenceID    *uuid.UUID      `json:"evidence_id"`
-	Status        string          `json:"status"`
-	TechniqueIDs  json.RawMessage `json:"technique_ids"`
-	IncidentNotes string          `json:"incident_notes"`
-	Detected      string          `json:"detected"`
-	AssignedTo    string          `json:"assigned_to"`
-	CreatedAt     time.Time       `json:"created_at"`
-	UpdatedAt     time.Time       `json:"updated_at"`
+	ID                 uuid.UUID       `json:"id"`
+	TaskID             uuid.UUID       `json:"task_id"`
+	NodeID             *uuid.UUID      `json:"node_id"`
+	Title              string          `json:"title"`
+	Severity           string          `json:"severity"`
+	PoC                json.RawMessage `json:"poc"`
+	EvidenceID         *uuid.UUID      `json:"evidence_id"`
+	PrincipalID        *uuid.UUID      `json:"principal_id"`
+	Fingerprint        string          `json:"fingerprint,omitempty"`
+	VerificationStatus string          `json:"verification_status,omitempty"`
+	VerificationReason string          `json:"verification_reason,omitempty"`
+	Endpoint           string          `json:"endpoint,omitempty"`
+	Method             string          `json:"method,omitempty"`
+	Path               string          `json:"path,omitempty"`
+	Status             string          `json:"status"`
+	TechniqueIDs       json.RawMessage `json:"technique_ids"`
+	IncidentNotes      string          `json:"incident_notes"`
+	Detected           string          `json:"detected"`
+	AssignedTo         string          `json:"assigned_to"`
+	CreatedAt          time.Time       `json:"created_at"`
+	UpdatedAt          time.Time       `json:"updated_at"`
 }
 
 // FindingDetail optionally inlines evidence for the detail drawer / report.

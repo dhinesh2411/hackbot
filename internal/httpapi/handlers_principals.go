@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"github.com/google/uuid"
@@ -10,14 +9,31 @@ import (
 	"time"
 
 	"github.com/dhinesh2411/hackbot/internal/model"
+	principalsvc "github.com/dhinesh2411/hackbot/internal/principals"
 	"github.com/dhinesh2411/hackbot/internal/store"
 )
 
 type principalRequest struct {
-	Name       string          `json:"name"`
-	RoleLabel  string          `json:"role_label"`
-	AuthMethod string          `json:"auth_method"`
-	LoginMacro json.RawMessage `json:"login_macro"`
+	Name               string            `json:"name"`
+	RoleLabel          string            `json:"role_label"`
+	AuthMethod         string            `json:"auth_method"`
+	LoginMacro         json.RawMessage   `json:"login_macro"`
+	Headers            map[string]string `json:"headers"`
+	ClearHeaders       bool              `json:"clear_headers"`
+	TokenStorageKey    *string           `json:"token_storage_key"`
+	Username           *string           `json:"username"`
+	Password           *string           `json:"password"`
+	TOTPSecret         *string           `json:"totp_secret"`
+	LoginURL           string            `json:"login_url"`
+	LoginStrategy      string            `json:"login_strategy"`
+	SuccessSelector    string            `json:"success_selector"`
+	SuccessURLContains string            `json:"success_url_contains"`
+	FailureSelector    string            `json:"failure_selector"`
+	AutoLogin          *bool             `json:"auto_login"`
+	UsernameField      string            `json:"username_field"`
+	PasswordField      string            `json:"password_field"`
+	TokenJSONPath      string            `json:"token_json_path"`
+	SessionTTLSeconds  *int              `json:"session_ttl_seconds"`
 }
 type principalSessionRequest struct {
 	State     json.RawMessage `json:"state"`
@@ -37,6 +53,38 @@ func validPrincipal(p principalRequest) error {
 	if !model.Contains(model.PrincipalAuthMethods, p.AuthMethod) {
 		return fmt.Errorf("auth_method must be form, basic, bearer or cookie")
 	}
+	if p.TokenStorageKey != nil && len(*p.TokenStorageKey) > 200 {
+		return fmt.Errorf("token_storage_key too long")
+	}
+	for k, v := range p.Headers {
+		if len(k) == 0 || len(k) > 200 {
+			return fmt.Errorf("header names must be 1-200 chars")
+		}
+		if strings.EqualFold(k, "Host") || strings.EqualFold(k, "Content-Length") {
+			return fmt.Errorf("reserved header name %q", k)
+		}
+		if len(v) > 4096 {
+			return fmt.Errorf("header values must be <=4096 chars")
+		}
+	}
+	if p.LoginStrategy == "" {
+		p.LoginStrategy = "browser"
+	}
+	if !model.Contains([]string{"browser", "http_form", "http_json", "basic", "bearer", "cookie"}, p.LoginStrategy) {
+		return fmt.Errorf("login_strategy is invalid")
+	}
+	if len(p.LoginURL) > 4096 {
+		return fmt.Errorf("login_url too long")
+	}
+	if p.LoginURL != "" && !strings.HasPrefix(p.LoginURL, "http://") && !strings.HasPrefix(p.LoginURL, "https://") {
+		return fmt.Errorf("login_url must be http(s)")
+	}
+	if strings.HasPrefix(p.LoginStrategy, "http_") && p.LoginURL == "" {
+		return fmt.Errorf("login_url is required for this strategy")
+	}
+	if p.SessionTTLSeconds != nil && (*p.SessionTTLSeconds < 60 || *p.SessionTTLSeconds > 86400) {
+		return fmt.Errorf("session_ttl_seconds must be 60..86400")
+	}
 	if len(p.LoginMacro) > 0 {
 		var a []map[string]any
 		if json.Unmarshal(p.LoginMacro, &a) != nil {
@@ -55,6 +103,17 @@ func (s *Server) listPrincipals(w http.ResponseWriter, r *http.Request) {
 		s.storeErr(w, err, "principals")
 		return
 	}
+	for i := range items {
+		setCredentialFlags(&items[i])
+		applyLoginMacroView(&items[i], roleFrom(r.Context()))
+		if len(items[i].StaticHeadersEncrypted) > 0 {
+			if raw, e := s.cipher.Decrypt(items[i].StaticHeadersEncrypted); e == nil {
+				var h map[string]string
+				_ = json.Unmarshal([]byte(raw), &h)
+				items[i].HeaderNames = headerNamesFromMap(h)
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 func (s *Server) createPrincipal(w http.ResponseWriter, r *http.Request) {
@@ -72,15 +131,83 @@ func (s *Server) createPrincipal(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, err.Error())
 		return
 	}
+	if req.AuthMethod == "" {
+		req.AuthMethod = "form"
+	}
+	if req.LoginStrategy == "" {
+		req.LoginStrategy = "browser"
+	}
+	if req.UsernameField == "" {
+		req.UsernameField = "username"
+	}
+	if req.PasswordField == "" {
+		req.PasswordField = "password"
+	}
 	if _, err := s.store.GetEngagement(r.Context(), id); err != nil {
 		s.storeErr(w, err, "engagement")
 		return
 	}
-	p, err := s.store.CreatePrincipal(r.Context(), store.CreatePrincipalParams{EngagementID: id, Name: req.Name, RoleLabel: req.RoleLabel, AuthMethod: req.AuthMethod, LoginMacro: req.LoginMacro})
+	var enc []byte
+	if len(req.Headers) > 0 {
+		b, _ := json.Marshal(req.Headers)
+		var e error
+		enc, e = s.cipher.Encrypt(string(b))
+		if e != nil {
+			s.storeErr(w, e, "encrypt headers")
+			return
+		}
+	} else if req.ClearHeaders {
+		enc = []byte{}
+	}
+	key := ""
+	if req.TokenStorageKey != nil {
+		key = *req.TokenStorageKey
+	}
+	encCred := func(v *string) ([]byte, error) {
+		if v == nil || *v == "" {
+			return nil, nil
+		}
+		return s.cipher.Encrypt(*v)
+	}
+	ue, e := encCred(req.Username)
+	if e != nil {
+		s.storeErr(w, e, "encrypt username")
+		return
+	}
+	pe, e := encCred(req.Password)
+	if e != nil {
+		s.storeErr(w, e, "encrypt password")
+		return
+	}
+	te, e := encCred(req.TOTPSecret)
+	if e != nil {
+		s.storeErr(w, e, "encrypt totp")
+		return
+	}
+	auto := true
+	if req.AutoLogin != nil {
+		auto = *req.AutoLogin
+	}
+	ttl := 3600
+	if req.SessionTTLSeconds != nil {
+		ttl = *req.SessionTTLSeconds
+	}
+	uf := req.UsernameField
+	if uf == "" {
+		uf = "username"
+	}
+	pf := req.PasswordField
+	if pf == "" {
+		pf = "password"
+	}
+	p, err := s.store.CreatePrincipal(r.Context(), store.CreatePrincipalParams{EngagementID: id, Name: req.Name, RoleLabel: req.RoleLabel, AuthMethod: req.AuthMethod, LoginMacro: req.LoginMacro, StaticHeadersEncrypted: enc, TokenStorageKey: key, UsernameEncrypted: ue, PasswordEncrypted: pe, TOTPSecretEncrypted: te, LoginURL: req.LoginURL, LoginStrategy: req.LoginStrategy, SuccessSelector: req.SuccessSelector, SuccessURLContains: req.SuccessURLContains, FailureSelector: req.FailureSelector, AutoLogin: auto, UsernameField: uf, PasswordField: pf, TokenJSONPath: req.TokenJSONPath, SessionTTLSeconds: ttl})
 	if err != nil {
 		s.storeErr(w, err, "principal")
 		return
 	}
+	p.HeaderNames = headerNamesFromMap(req.Headers)
+	setCredentialFlags(p)
+	applyLoginMacroView(p, roleFrom(r.Context()))
 	writeJSON(w, http.StatusCreated, p)
 }
 func (s *Server) updatePrincipal(w http.ResponseWriter, r *http.Request) {
@@ -92,17 +219,127 @@ func (s *Server) updatePrincipal(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	cur, err := s.store.GetPrincipal(r.Context(), id)
+	if err != nil {
+		s.storeErr(w, err, "principal")
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		req.Name = cur.Name
+	}
+	if strings.TrimSpace(req.RoleLabel) == "" {
+		req.RoleLabel = cur.RoleLabel
+	}
+	if strings.TrimSpace(req.AuthMethod) == "" {
+		req.AuthMethod = cur.AuthMethod
+	}
+	if len(req.LoginMacro) == 0 {
+		req.LoginMacro = cur.LoginMacro
+	}
+	// Login configuration is PATCH-like: omitted strings preserve the stored
+	// value. Credentials keep their explicit nil/empty/value semantics below.
+	if req.LoginURL == "" {
+		req.LoginURL = cur.LoginURL
+	}
+	if req.LoginStrategy == "" {
+		req.LoginStrategy = cur.LoginStrategy
+	}
+	if req.SuccessSelector == "" {
+		req.SuccessSelector = cur.SuccessSelector
+	}
+	if req.SuccessURLContains == "" {
+		req.SuccessURLContains = cur.SuccessURLContains
+	}
+	if req.FailureSelector == "" {
+		req.FailureSelector = cur.FailureSelector
+	}
+	if req.UsernameField == "" {
+		req.UsernameField = cur.UsernameField
+	}
+	if req.PasswordField == "" {
+		req.PasswordField = cur.PasswordField
+	}
+	if req.TokenJSONPath == "" {
+		req.TokenJSONPath = cur.TokenJSONPath
+	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.AuthMethod = strings.ToLower(strings.TrimSpace(req.AuthMethod))
 	if err := validPrincipal(req); err != nil {
 		writeValidation(w, err.Error())
 		return
 	}
-	p, err := s.store.UpdatePrincipal(r.Context(), id, store.PrincipalUpdate{Name: &req.Name, RoleLabel: &req.RoleLabel, AuthMethod: &req.AuthMethod, LoginMacro: &req.LoginMacro})
+	if req.AuthMethod == "" {
+		req.AuthMethod = "form"
+	}
+	if req.LoginStrategy == "" {
+		req.LoginStrategy = "browser"
+	}
+	if req.UsernameField == "" {
+		req.UsernameField = "username"
+	}
+	if req.PasswordField == "" {
+		req.PasswordField = "password"
+	}
+	var enc []byte
+	if len(req.Headers) > 0 {
+		b, _ := json.Marshal(req.Headers)
+		var e error
+		enc, e = s.cipher.Encrypt(string(b))
+		if e != nil {
+			s.storeErr(w, e, "encrypt headers")
+			return
+		}
+	} else if req.ClearHeaders {
+		enc = []byte{}
+	}
+	encCred := func(v *string) ([]byte, error) {
+		if v == nil {
+			return nil, nil
+		}
+		if *v == "" {
+			return []byte{}, nil
+		}
+		return s.cipher.Encrypt(*v)
+	}
+	ue, e := encCred(req.Username)
+	if e != nil {
+		s.storeErr(w, e, "encrypt username")
+		return
+	}
+	pe, e := encCred(req.Password)
+	if e != nil {
+		s.storeErr(w, e, "encrypt password")
+		return
+	}
+	te, e := encCred(req.TOTPSecret)
+	if e != nil {
+		s.storeErr(w, e, "encrypt totp")
+		return
+	}
+	uf := req.UsernameField
+	if uf == "" {
+		uf = "username"
+	}
+	pf := req.PasswordField
+	if pf == "" {
+		pf = "password"
+	}
+	p, err := s.store.UpdatePrincipal(r.Context(), id, store.PrincipalUpdate{Name: &req.Name, RoleLabel: &req.RoleLabel, AuthMethod: &req.AuthMethod, LoginMacro: &req.LoginMacro, StaticHeadersEncrypted: enc, TokenStorageKey: req.TokenStorageKey, UsernameEncrypted: ue, PasswordEncrypted: pe, TOTPSecretEncrypted: te, LoginURL: &req.LoginURL, LoginStrategy: &req.LoginStrategy, SuccessSelector: &req.SuccessSelector, SuccessURLContains: &req.SuccessURLContains, FailureSelector: &req.FailureSelector, AutoLogin: req.AutoLogin, UsernameField: &uf, PasswordField: &pf, TokenJSONPath: &req.TokenJSONPath, SessionTTLSeconds: req.SessionTTLSeconds})
 	if err != nil {
 		s.storeErr(w, err, "principal")
 		return
 	}
+	if len(req.Headers) > 0 {
+		p.HeaderNames = headerNamesFromMap(req.Headers)
+	} else if len(p.StaticHeadersEncrypted) > 0 {
+		if raw, e := s.cipher.Decrypt(p.StaticHeadersEncrypted); e == nil {
+			var h map[string]string
+			_ = json.Unmarshal([]byte(raw), &h)
+			p.HeaderNames = headerNamesFromMap(h)
+		}
+	}
+	setCredentialFlags(p)
+	applyLoginMacroView(p, roleFrom(r.Context()))
 	writeJSON(w, http.StatusOK, p)
 }
 func (s *Server) deletePrincipal(w http.ResponseWriter, r *http.Request) {
@@ -117,6 +354,10 @@ func (s *Server) deletePrincipal(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 func (s *Server) savePrincipalSession(w http.ResponseWriter, r *http.Request) {
+	if roleFrom(r.Context()) != "admin" && userFrom(r.Context()) != "orchestrator" {
+		writeErr(w, http.StatusForbidden, "forbidden", "only service/admin may write principal session state", nil)
+		return
+	}
 	id, ok := parseUUIDParam(w, r, "id")
 	if !ok {
 		return
@@ -155,6 +396,15 @@ func (s *Server) getPrincipal(w http.ResponseWriter, r *http.Request) {
 		s.storeErr(w, err, "principal")
 		return
 	}
+	if len(p.StaticHeadersEncrypted) > 0 {
+		if raw, e := s.cipher.Decrypt(p.StaticHeadersEncrypted); e == nil {
+			var h map[string]string
+			_ = json.Unmarshal([]byte(raw), &h)
+			p.HeaderNames = headerNamesFromMap(h)
+		}
+	}
+	setCredentialFlags(p)
+	applyLoginMacroView(p, roleFrom(r.Context()))
 	writeJSON(w, http.StatusOK, p)
 }
 
@@ -173,7 +423,40 @@ func (s *Server) getPrincipalSession(w http.ResponseWriter, r *http.Request) {
 		s.storeErr(w, err, "decrypt session")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"session": ps, "state": json.RawMessage(state)})
+	if roleFrom(r.Context()) != "admin" && userFrom(r.Context()) != "orchestrator" {
+		var st struct {
+			Cookies []struct {
+				Name string `json:"name"`
+			} `json:"cookies"`
+			Storage struct {
+				Origins []struct {
+					Origin string `json:"origin"`
+				} `json:"origins"`
+			} `json:"storage"`
+		}
+		_ = json.Unmarshal([]byte(state), &st)
+		names := []string{}
+		origins := []string{}
+		for _, c := range st.Cookies {
+			if c.Name != "" {
+				names = append(names, c.Name)
+			}
+		}
+		for _, o := range st.Storage.Origins {
+			if o.Origin != "" {
+				origins = append(origins, o.Origin)
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"session": ps, "cookie_names": names, "storage_origins": origins})
+		return
+	}
+	static := map[string]string{}
+	if p, e := s.store.GetPrincipal(r.Context(), id); e == nil && len(p.StaticHeadersEncrypted) > 0 {
+		if raw, de := s.cipher.Decrypt(p.StaticHeadersEncrypted); de == nil {
+			_ = json.Unmarshal([]byte(raw), &static)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"session": ps, "state": json.RawMessage(state), "static_headers": static})
 }
 func (s *Server) testPrincipalLogin(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseUUIDParam(w, r, "id")
@@ -183,14 +466,6 @@ func (s *Server) testPrincipalLogin(w http.ResponseWriter, r *http.Request) {
 	p, err := s.store.GetPrincipal(r.Context(), id)
 	if err != nil {
 		s.storeErr(w, err, "principal")
-		return
-	}
-	if len(p.LoginMacro) == 0 || string(p.LoginMacro) == "[]" {
-		writeValidation(w, "principal has no login macro")
-		return
-	}
-	if s.cfg.BrowserURL == "" {
-		writeErr(w, http.StatusServiceUnavailable, "browser_unavailable", "browser bridge is not configured", nil)
 		return
 	}
 	var reqBody struct {
@@ -225,46 +500,13 @@ func (s *Server) testPrincipalLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		sessionID = sess.ID
 	}
-	token, err := s.ServiceToken()
+	ps, err := s.principalLogin.LoginWithOptions(r.Context(), id, taskID, sessionID, principalsvc.LoginOptions{})
 	if err != nil {
-		s.storeErr(w, err, "service token")
+		writePrincipalLoginError(w, err)
 		return
 	}
-	body, _ := json.Marshal(map[string]any{"task_id": taskID, "session_id": sessionID, "action": "login", "steps": p.LoginMacro,
-		"scope": map[string]string{"api": s.cfg.APIURL, "token": token}})
-	breq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, s.cfg.BrowserURL+"/action", bytes.NewReader(body))
-	if err != nil {
-		s.storeErr(w, err, "browser request")
-		return
-	}
-	breq.Header.Set("content-type", "application/json")
-	if s.cfg.BrowserToken != "" {
-		breq.Header.Set("authorization", "Bearer "+s.cfg.BrowserToken)
-	}
-	res, err := http.DefaultClient.Do(breq)
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, "browser_failed", err.Error(), nil)
-		return
-	}
-	defer res.Body.Close()
-	var out map[string]any
-	_ = json.NewDecoder(res.Body).Decode(&out)
-	if res.StatusCode != 200 || out["ok"] == false {
-		writeErr(w, http.StatusBadGateway, "browser_login_failed", fmt.Sprint(out["error"]), out)
-		return
-	}
-	stateRaw, _ := json.Marshal(out["state"])
-	enc, err := s.cipher.Encrypt(string(stateRaw))
-	if err != nil {
-		s.storeErr(w, err, "encrypt session")
-		return
-	}
-	ps, err := s.store.SavePrincipalSession(r.Context(), id, enc, nil)
-	if err != nil {
-		s.storeErr(w, err, "principal session")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "session": ps})
+	writePrincipalLoginSession(w, ps)
+
 }
 
 func (s *Server) evidencePrincipals(w http.ResponseWriter, r *http.Request) {
@@ -288,4 +530,31 @@ func (s *Server) evidencePrincipals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
+func headerNamesFromMap(h map[string]string) []string {
+	names := make([]string, 0, len(h))
+	for k := range h {
+		names = append(names, k)
+	}
+	return names
+}
+
+func setCredentialFlags(p *model.Principal) {
+	p.HasUsername = len(p.UsernameEncrypted) > 0
+	p.HasPassword = len(p.PasswordEncrypted) > 0
+	p.HasTOTP = len(p.TOTPSecretEncrypted) > 0
+}
+
+// applyLoginMacroView exposes only the step count to read-only incident roles;
+// login macros can contain literal credentials from legacy principals.
+func applyLoginMacroView(p *model.Principal, role string) {
+	var steps []json.RawMessage
+	if len(p.LoginMacro) > 0 && string(p.LoginMacro) != "null" {
+		_ = json.Unmarshal(p.LoginMacro, &steps)
+	}
+	p.LoginMacroSteps = len(steps)
+	if role == "dfir" || role == "blue" {
+		p.LoginMacro = json.RawMessage("[]")
+	}
 }

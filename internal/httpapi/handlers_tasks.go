@@ -365,6 +365,9 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 		s.storeErr(w, err, "task")
 		return
 	}
+	if req.Status != nil && *req.Status == "cancelled" {
+		_, _ = s.store.CancelPendingApprovalsForTask(r.Context(), id)
+	}
 	writeJSON(w, http.StatusOK, t)
 }
 
@@ -586,5 +589,13 @@ func (s *Server) populateTaskCoverage(ctx context.Context, d *model.TaskDetail) 
 	d.CoverageTested = tested
 	if total > 0 {
 		d.CoveragePercent = float64(tested) / float64(total) * 100
+	}
+	matrix, err := s.store.CoverageMatrixSummary(ctx, d.EngagementID, 1)
+	if err == nil {
+		d.MatrixTotal = matrix.Total
+		d.MatrixTested = matrix.Tested
+		if matrix.Total > 0 {
+			d.MatrixPercent = float64(matrix.Tested) / float64(matrix.Total) * 100
+		}
 	}
 }

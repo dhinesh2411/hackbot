@@ -192,3 +192,7 @@ Phase-3 acceptance results and screenshots are in
   Default MCP risk is needs_approval.
 - No default model/provider; keep the plugin the only tool path. Do not add a
   direct browser/MCP execution path that skips the gate or evidence capture.
+
+## Phase 8c
+
+Workers additionally receive gated `hackbot_endpoint_import` and `hackbot_verify_finding`, both worker-only. Every call uses `gate()`/`finish()`; planners/reporters do not receive write/verify tools. `hackbot_record_finding` includes endpoint/method/path/param/vulnerability_class and always sends tool_call/session IDs. Registry httpx/katana/nuclei JSONL output is imported after successful runs without failing the tool on ingest errors.

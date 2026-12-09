@@ -267,3 +267,18 @@ func (s *Store) PendingApprovalsForNotify(ctx context.Context, cutoff time.Time,
 	}
 	return out, mapErr(rows.Err())
 }
+
+// CancelPendingApprovalsForTask closes approvals left pending after a task is
+// cancelled, so the operator does not see stale manual approvals from stopped runs.
+func (s *Store) CancelPendingApprovalsForTask(ctx context.Context, taskID uuid.UUID) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE approvals a SET decision='denied', decided_at=now(), decided_by='system',
+			reason='task cancelled before approval'
+		WHERE a.decision='pending' AND a.tool_call_id IN (
+			SELECT tc.id FROM tool_calls tc JOIN sessions ss ON ss.id=tc.session_id WHERE ss.task_id=$1
+		)`, taskID)
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	return tag.RowsAffected(), nil
+}

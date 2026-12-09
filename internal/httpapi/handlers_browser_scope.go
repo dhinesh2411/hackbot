@@ -52,8 +52,11 @@ func (s *Server) browserScopeCheck(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, "session_id is required")
 		return
 	}
-	if req.URL == "" || len(req.URL) > 4096 || (!strings.HasPrefix(req.URL, "http://") && !strings.HasPrefix(req.URL, "https://")) {
-		writeValidation(w, "url must be an http(s) URL (max 4096 chars)")
+	isHTTP := strings.HasPrefix(req.URL, "http://") || strings.HasPrefix(req.URL, "https://")
+	isWS := strings.EqualFold(req.ResourceType, "websocket") &&
+		(strings.HasPrefix(req.URL, "ws://") || strings.HasPrefix(req.URL, "wss://"))
+	if req.URL == "" || len(req.URL) > 4096 || (!isHTTP && !isWS) {
+		writeValidation(w, "url must be an http(s) URL (or ws(s) for websocket) max 4096 chars")
 		return
 	}
 	if req.Method == "" {
@@ -88,7 +91,17 @@ func (s *Server) browserScopeCheck(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, browserScopeResponse{Allowed: false, Reason: "invalid engagement scope", Target: req.URL})
 		return
 	}
-	target, perr := scope.Parse(req.URL)
+	scopeURL := req.URL
+	if isWS {
+		// WebSocket handshakes use ws/wss but the engagement policy is
+		// expressed in http/https scheme terms.
+		if strings.HasPrefix(scopeURL, "wss://") {
+			scopeURL = "https://" + strings.TrimPrefix(scopeURL, "wss://")
+		} else {
+			scopeURL = "http://" + strings.TrimPrefix(scopeURL, "ws://")
+		}
+	}
+	target, perr := scope.Parse(scopeURL)
 	if perr != nil {
 		s.recordBrowserBlock(r, task, taskID, req, "cannot parse URL: "+perr.Error(), nil)
 		writeJSON(w, http.StatusOK, browserScopeResponse{Allowed: false, Reason: "cannot parse URL", Target: req.URL})

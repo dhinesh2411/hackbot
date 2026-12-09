@@ -525,3 +525,7 @@ opencode session
   auto-approval: no target, interpreter/script invocations, shell meta and
   direct script files require human approval. This is option (b); OS-level
   egress allowlisting (option a) remains a follow-up.
+
+## Phase 8c
+
+The verifier never follows redirects; it records 3xx responses. It supports normalized/exact/status matching, explicit cross-principal expectations, per-attempt gate/session/evidence audit, and ends verifier sessions. Endpoints are keyed by engagement+host+method+path and endpoint tests use a NULL-safe principal key. Worker findings derive endpoint identity and principal from evidence and merge stronger duplicate evidence/severity. Principal static headers/token-storage auth is encrypted at rest and exposed by name only.

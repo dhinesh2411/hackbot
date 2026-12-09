@@ -5,7 +5,7 @@ internal security competitions and engagements. Hackbot owns scope enforcement,
 approvals, evidence and the exploration graph; it delegates every LLM call to
 [opencode](https://opencode.ai) sessions (planner / worker / reporter).
 
-> **Release 2.1.0 — Phase 8b principals, traffic diff, endpoint matrix and verifier hardening.** The phase-6 platform gains UI-stability fixes, task chat/steering, read/draft AI helper, skills/custom agents, exact session debug, coverage-based completion and adaptive budget controls.
+> **Release 2.2.0 — Phase 8c/8d/8e principals, skill catalog, secure login and P0 hardening.** The phase-6 platform gains UI-stability fixes, task chat/steering, read/draft AI helper, skills/custom agents, exact session debug, coverage-based completion and adaptive budget controls.
 >
 > Phase 6: the phase-5 team/RBAC platform gains a real tool registry
 > and per-engagement toolset, structured bulk-paste scope UX with URL path
@@ -120,12 +120,18 @@ itself. The Dockerfile builds the static UI in a Node stage, embeds it in a
 CGO-free Go binary, and runs on distroless.
 
 **Docker task execution uses the host opencode CLI via bind mounts.** The image
-itself does not package opencode; `deploy/docker-compose.yml` mounts
-`$HACKBOT_HOST_HOME/.opencode/bin/opencode` plus the native auth/data directories
-into the container and sets `HACKBOT_OPENCODE_BIN=/usr/local/bin/opencode`. This
-is a current-machine setup: install/authenticate opencode on Kali first. Without
-that mount the UI/API/seed still runs, but tasks cannot start. For a portable
-image, package opencode + provider auth into the image. Seed inside the Docker stack with:
+itself does not package opencode; `deploy/docker-compose.yml` mounts the host
+opencode binary, `.config/opencode`, skills, Go tools and nuclei templates
+(via `$HACKBOT_HOST_UNC`, default `\\wsl.localhost\kali-linux\home\kali` — the
+UNC form is required on Docker Desktop/WSL2, POSIX `/home/...` bind sources
+arrive as empty overlays) into the container and sets
+`HACKBOT_OPENCODE_BIN=/usr/local/bin/opencode`. Mutable opencode state (share
+DB/state/cache) lives in named volumes seeded from the host by
+`scripts/bootstrap-opencode-volumes.sh`; the volumes survive container
+recreates. This is a current-machine setup: install/authenticate opencode on
+Kali first. Without the mount the UI/API/seed still runs, but tasks cannot
+start. For a portable image, package opencode + provider auth into the image.
+Seed inside the Docker stack with:
 
 ```bash
 ./scripts/compose.sh exec -T postgres \

@@ -1,5 +1,16 @@
 name: hackbot
 
+# Host-backed mounts on this machine (Windows Docker Desktop + WSL2 kali-linux):
+# POSIX bind sources (/home/kali/...) are mistranslated by Docker Desktop into
+# empty root-owned overlay dirs, so the same paths are mounted via their
+# \\wsl.localhost\<distro> UNC form, which shares correctly with the host
+# uid/gid preserved. HACKBOT_HOST_UNC overrides the base path. Mutable
+# opencode runtime state (share DB, state, cache) deliberately lives in named
+# volumes instead of a bind: the host opencode keeps the live sqlite DB open
+# inside the distro, and two kernels sharing one DB file over virtiofs is not
+# safe. Seed/resync those volumes from the host with
+# scripts/bootstrap-opencode-volumes.sh. See docs/RUNBOOK.md section 1.
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -20,6 +31,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      args:
+        VERSION: ${HACKBOT_VERSION:-2.2.0}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -35,12 +48,24 @@ services:
       # .env value (`opencode`) for the host binary, and override it in-container.
       HACKBOT_OPENCODE_BIN: /usr/local/bin/opencode
       HOME: /home/hackbot
+      PATH: /opt/hackbot-tools:/usr/local/bin:/usr/bin:/bin
+      HACKBOT_SKILLS_DIRS: /skills
     volumes:
-      - ${HACKBOT_HOST_HOME:-/home/kali}/.opencode/bin/opencode:/usr/local/bin/opencode:ro
-      - ${HACKBOT_HOST_HOME:-/home/kali}/.local/share/opencode:/home/hackbot/.local/share/opencode
-      - ${HACKBOT_HOST_HOME:-/home/kali}/.local/state/opencode:/home/hackbot/.local/state/opencode
-      - ${HACKBOT_HOST_HOME:-/home/kali}/.config/opencode:/home/hackbot/.config/opencode
-      - ${HACKBOT_HOST_HOME:-/home/kali}/.cache/opencode:/home/hackbot/.cache/opencode
+      # Host-backed (UNC) binds: opencode binary, config, skills, Go tools and
+      # nuclei templates are read-mostly and stay live from the host.
+      - ${HACKBOT_HOST_UNC:-\\wsl.localhost\kali-linux\home\kali}\.opencode\bin\opencode:/usr/local/bin/opencode:ro
+      - ${HACKBOT_HOST_UNC:-\\wsl.localhost\kali-linux\home\kali}\.config\opencode:/home/hackbot/.config/opencode
+      - ${HACKBOT_HOST_UNC:-\\wsl.localhost\kali-linux\home\kali}\.agents\skills:/skills:ro
+      - ${HACKBOT_HOST_UNC:-\\wsl.localhost\kali-linux\home\kali}\go\bin:/opt/hackbot-tools:ro
+      - ${HACKBOT_HOST_UNC:-\\wsl.localhost\kali-linux\home\kali}\nuclei-templates:/home/hackbot/nuclei-templates:ro
+      # Mutable opencode runtime state: named volumes seeded from the host by
+      # scripts/bootstrap-opencode-volumes.sh (survives container recreate).
+      - opencode-share:/home/hackbot/.local/share/opencode
+      - opencode-state:/home/hackbot/.local/state/opencode
+      - opencode-cache:/home/hackbot/.cache/opencode
 
 volumes:
   pgdata:
+  opencode-share:
+  opencode-state:
+  opencode-cache:

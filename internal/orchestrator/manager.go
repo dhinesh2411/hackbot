@@ -18,6 +18,7 @@ import (
 	"github.com/dhinesh2411/hackbot/internal/mcpclient"
 	"github.com/dhinesh2411/hackbot/internal/model"
 	"github.com/dhinesh2411/hackbot/internal/opencode"
+	"github.com/dhinesh2411/hackbot/internal/skills"
 	"github.com/dhinesh2411/hackbot/internal/store"
 )
 
@@ -105,6 +106,48 @@ func New(st *store.Store, cfg Config, cipher *cryptoutil.Cipher, runner opencode
 // httptest server URL is only known after construction).
 func (m *Manager) SetAPIURL(url string) { m.cfg.APIURL = url }
 
+func (m *Manager) autoSelectSkillsAtStart(ctx context.Context, task *model.Task) error {
+	policy, err := m.store.GetSkillPolicy(ctx, task.EngagementID)
+	if err != nil {
+		return fmt.Errorf("load skill policy: %w", err)
+	}
+	if policy.Mode != "auto" {
+		return nil
+	}
+	candidates, err := m.store.ListSkillsForSelection(ctx, 5000)
+	if err != nil {
+		return fmt.Errorf("load skills: %w", err)
+	}
+	assets, _, err := m.store.ListAssets(ctx, store.AssetFilter{EngagementID: task.EngagementID, Limit: 500})
+	if err != nil {
+		return fmt.Errorf("load assets for skills: %w", err)
+	}
+	tags := make([]string, 0, len(assets))
+	for _, a := range assets {
+		tags = append(tags, strings.ToLower(a.Type))
+	}
+	for _, role := range []string{"planner", "worker", "reporter"} {
+		has, err := m.store.TaskRoleHasSkills(ctx, task.ID, role)
+		if err != nil {
+			return fmt.Errorf("check %s skills: %w", role, err)
+		}
+		if has {
+			continue
+		}
+		selected := skills.Select(skills.SelectionRequest{
+			Goal: task.Goal, Role: role, Policy: policy, Tags: tags, Skills: candidates,
+		})
+		items := make([]store.ScoredSkill, 0, len(selected))
+		for _, sel := range selected {
+			items = append(items, store.ScoredSkill{SkillID: sel.SkillID, Reason: sel.Reason, Score: sel.Score})
+		}
+		if err := m.store.SetTaskRoleSkillsScored(ctx, task.ID, role, items); err != nil {
+			return fmt.Errorf("snapshot %s skills: %w", role, err)
+		}
+	}
+	return nil
+}
+
 // Start launches a task. It is safe to call from an HTTP handler.
 func (m *Manager) Start(taskID uuid.UUID) error {
 	if m.runner == nil || m.cipher == nil {
@@ -133,6 +176,15 @@ func (m *Manager) Start(taskID uuid.UUID) error {
 	rs := &runState{cancel: cancel, done: make(chan struct{})}
 	m.runs[taskID] = rs
 	m.mu.Unlock()
+
+	if err := m.autoSelectSkillsAtStart(ctx, task); err != nil {
+		m.mu.Lock()
+		delete(m.runs, taskID)
+		m.mu.Unlock()
+		cancel()
+		close(rs.done)
+		return err
+	}
 
 	if err := m.store.MarkTaskStarted(context.Background(), taskID); err != nil {
 		m.mu.Lock()
@@ -286,10 +338,15 @@ func (m *Manager) runTask(ctx context.Context, taskID uuid.UUID) {
 		if covTotal > 0 {
 			covPct = float64(covTested) / float64(covTotal) * 100
 		}
+		matrix, matrixErr := m.store.CoverageMatrixSummary(ctx, task.EngagementID, 25)
+		if matrixErr != nil {
+			m.log.Warn("coverage matrix for planner", "task_id", taskID, "err", matrixErr)
+		}
 		prompt := plannerInstruction(round, task.Goal, string(eng.ScopeRules),
 			summarizeAssets(assetViews(gs.Assets)), summarizeFacts(gs.Facts),
 			summarizeIntents(gs.Intents), m.cfg.MaxIntentsPerRound, steering,
-			fmt.Sprintf("%d/%d tested (%.0f%%); untested=%d", covTested, covTotal, covPct, covTotal-covTested))
+			fmt.Sprintf("%d/%d tested (%.0f%%); untested=%d", covTested, covTotal, covPct, covTotal-covTested),
+			coverageMatrixBlock(matrix))
 		var plannerSess *model.Session
 		var out sessionOutcome
 		var lastPlannerErr error

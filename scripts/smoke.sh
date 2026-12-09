@@ -10,6 +10,7 @@
 set -euo pipefail
 
 BASE="${HACKBOT_BASE_URL:-http://127.0.0.1:8080}"
+BASE_PORT="$(python3 -c 'import sys,urllib.parse; u=urllib.parse.urlparse(sys.argv[1]); print(u.port or 80)' "$BASE")"
 USER_NAME="${HACKBOT_SMOKE_USER:-${HACKBOT_AUTH_USERNAME:-admin}}"
 PASSWORD="${HACKBOT_SMOKE_PASSWORD:-${HACKBOT_AUTH_PASSWORD:-}}"
 TMP="$(mktemp -d)"
@@ -77,8 +78,8 @@ api POST /api/engagements "{
   \"name\": \"smoke-$STAMP\",
   \"scope_rules\": {
     \"allowed_domains\": [\"app.example.com\", \"*.example.com\"],
-    \"allowed_cidrs\": [\"10.20.0.0/16\"],
-    \"allowed_ports\": [80, 443],
+    \"allowed_cidrs\": [\"10.20.0.0/16\", \"127.0.0.1/32\"],
+    \"allowed_ports\": [80, 443, $BASE_PORT],
     \"denied_domains\": [\"admin.example.com\"],
     \"allowed_schemes\": [\"http\", \"https\"]
   }
@@ -199,6 +200,84 @@ ok "markdown report exported ($(wc -c <"$TMP/report.md") bytes)"
 api GET "/api/engagements/$ENG/coverage" "" 200
 [[ "$(get "$LAST" tested)" == "1" ]] || fail "coverage summary wrong"
 ok "coverage summary"
+
+# ── Phase 8c: principal, endpoint import, finding/verifier ───────────────────
+api POST "/api/engagements/$ENG/principals" "{
+  \"name\": \"smoke-user-$STAMP\", \"role_label\": \"user\", \"auth_method\": \"cookie\",
+  \"login_macro\": [], \"headers\": {\"Authorization\":\"Bearer SMOKE-HEADER\"},
+  \"token_storage_key\": \"access_token\"
+}" 201
+PRINCIPAL=$(get "$LAST" id)
+ok "principal created"
+
+api GET "/api/principals/$PRINCIPAL" "" 200
+python3 - "$LAST" <<'PYEOF'
+import json,sys
+d=json.load(open(sys.argv[1])); s=json.dumps(d)
+assert "SMOKE-HEADER" not in s, s
+assert "Authorization" in d.get("header_names", []), d
+PYEOF
+ok "principal static header values redacted"
+
+api POST "/api/principals/$PRINCIPAL/session" '{
+  "state": {"cookies":[{"name":"sid","value":"SMOKE-COOKIE"}],
+            "headers":{"X-Smoke":"1"},
+            "storage":{"origins":[]}}
+}' 201
+ok "principal session saved"
+
+api GET "/api/principals/$PRINCIPAL/session" "" 200
+[[ "$(get "$LAST" state.cookies.0.value)" == "SMOKE-COOKIE" ]] || fail "admin session redacted"
+ok "admin sees full principal session"
+
+api POST /api/users "{\"username\":\"smoke-dfir-$STAMP\",\"password\":\"smoke-pass-123\",\"role\":\"dfir\"}" 201
+DFIR_USER=$(get "$LAST" id)
+TOKEN_DFIR=$(curl -sS -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' \
+  -d "{\"username\":\"smoke-dfir-$STAMP\",\"password\":\"smoke-pass-123\"}" | \
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+curl -sS -o "$TMP/sess-dfir.json" -H "Authorization: Bearer $TOKEN_DFIR" \
+  "$BASE/api/principals/$PRINCIPAL/session"
+python3 - "$TMP/sess-dfir.json" <<'PYEOF'
+import json,sys
+d=json.load(open(sys.argv[1])); s=json.dumps(d)
+assert "SMOKE-COOKIE" not in s and "state" not in d, s
+assert "cookie_names" in d, d
+PYEOF
+ok "dfir principal session redacted"
+
+api POST "/api/engagements/$ENG/endpoints/import" \
+  '{"source":"httpx","records":[{"url":"https://app.example.com/login","method":"GET"}]}' 200
+[[ "$(get "$LAST" accepted)" == "1" ]] || fail "engagement endpoint import failed"
+ok "engagement endpoint imported"
+
+api POST "/api/tasks/$TASK/endpoints/import" \
+  '{"source":"httpx","records":[{"url":"https://app.example.com/api/users","method":"GET"}]}' 200
+ok "task-scoped endpoint import"
+
+VERIFY_URL="$BASE/api/version"
+VERIFY_BODY=$(curl -sS "$VERIFY_URL")
+python3 - "$TASK" "$PRINCIPAL" "$VERIFY_URL" "$VERIFY_BODY" > "$TMP/ev-verify.json" <<'PYEOF'
+import json,sys
+task,pid,url,body=sys.argv[1:5]
+print(json.dumps({
+  "task_id": task, "principal_id": pid,
+  "request": {"method":"GET","url":url,"headers":{"Content-Type":"application/json"},"body":None},
+  "response": {"status":200,"body":body},
+  "method":"GET","url":url,"status_code":200,"source":"tool"}))
+PYEOF
+api POST /api/evidence "$(cat "$TMP/ev-verify.json")" 201
+VERIFY_EV=$(get "$LAST" id)
+api POST /api/findings "{\"task_id\":\"$TASK\",\"title\":\"IDOR smoke verify\",\"severity\":\"high\",\"poc\":{},\"evidence_id\":\"$VERIFY_EV\"}" 201
+VERIFY_FINDING=$(get "$LAST" id)
+[[ "$(get "$LAST" principal_id)" == "$PRINCIPAL" ]] || fail "finding principal missing"
+[[ -n "$(get "$LAST" fingerprint)" ]] || fail "finding fingerprint missing"
+ok "finding principal/fingerprint"
+
+api POST "/api/findings/$VERIFY_FINDING/verify" '{}' 200
+[[ "$(get "$LAST" verification_status)" == "eligible" ]] || fail "verify not eligible: $(cat "$LAST")"
+ok "2-of-2 verification eligible"
+
+api DELETE "/api/users/$DFIR_USER" "" 204
 
 # ── cleanup ──────────────────────────────────────────────────────────────────
 api DELETE "/api/engagements/$ENG?confirm=true" "" 204

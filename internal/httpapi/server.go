@@ -18,13 +18,14 @@ import (
 	"github.com/dhinesh2411/hackbot/internal/logbuf"
 	"github.com/dhinesh2411/hackbot/internal/model"
 	"github.com/dhinesh2411/hackbot/internal/notify"
+	principalsvc "github.com/dhinesh2411/hackbot/internal/principals"
 	"github.com/dhinesh2411/hackbot/internal/store"
 )
 
 // Version is overridable at build time:
 //
 //	go build -ldflags "-X github.com/dhinesh2411/hackbot/internal/httpapi.Version=1.2.3"
-var Version = "2.1.0"
+var Version = "2.2.0"
 
 // TaskRunner is implemented by the orchestrator.
 type TaskRunner interface {
@@ -39,18 +40,19 @@ type TaskRunner interface {
 
 // Server wires configuration, storage, auth, and routes.
 type Server struct {
-	cfg      *config.Config
-	pool     *pgxpool.Pool
-	store    *store.Store
-	auth     *auth.Manager
-	cipher   *cryptoutil.Cipher
-	broker   *Broker
-	log      *slog.Logger
-	limiter  *loginLimiter
-	runner   TaskRunner
-	logs     *logbuf.Buffer
-	notifier *notify.Notifier
-	handler  http.Handler
+	cfg            *config.Config
+	pool           *pgxpool.Pool
+	store          *store.Store
+	auth           *auth.Manager
+	cipher         *cryptoutil.Cipher
+	broker         *Broker
+	log            *slog.Logger
+	limiter        *loginLimiter
+	runner         TaskRunner
+	logs           *logbuf.Buffer
+	notifier       *notify.Notifier
+	principalLogin *principalsvc.Service
+	handler        http.Handler
 }
 
 // New builds a Server. It fails if auth or encryption cannot be configured.
@@ -83,7 +85,14 @@ func New(cfg *config.Config, pool *pgxpool.Pool, log *slog.Logger) (*Server, err
 		log:      log,
 		limiter:  newLoginLimiter(10, 5*time.Minute),
 		notifier: notify.New(cfg.NotifyWebhookURL, log),
+		principalLogin: &principalsvc.Service{
+			Store: st, Cipher: cipher,
+			BrowserURL: cfg.BrowserURL, BrowserToken: cfg.BrowserToken,
+			APIURL: cfg.APIURL,
+			HTTP:   &http.Client{Timeout: 30 * time.Second},
+		},
 	}
+	s.principalLogin.APITokenFunc = s.ServiceToken
 	s.handler = s.withMiddleware(s.routes())
 	return s, nil
 }
@@ -99,6 +108,21 @@ func (s *Server) SetTaskRunner(r TaskRunner) { s.runner = r }
 
 // SetLogBuffer wires the in-memory log ring used by /api/logs.
 func (s *Server) SetLogBuffer(b *logbuf.Buffer) { s.logs = b }
+
+// SetBrowserBridge updates the browser bridge endpoint/token. It exists so
+// tests and host-side deployments can attach a bridge without rebuilding the
+// server; the login service uses the same values.
+func (s *Server) SetBrowserBridge(url, token string) {
+	s.cfg.BrowserURL = url
+	s.cfg.BrowserToken = token
+	if s.principalLogin != nil {
+		s.principalLogin.BrowserURL = url
+		s.principalLogin.BrowserToken = token
+		if s.principalLogin.APIURL == "" {
+			s.principalLogin.APIURL = s.cfg.APIURL
+		}
+	}
+}
 
 // ServiceToken issues the token used by the opencode plugin to call back.
 func (s *Server) ServiceToken() (string, error) {
@@ -128,6 +152,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/attack/techniques", s.listAttackTechniques)
 	mux.HandleFunc("GET /api/tool-definitions", s.listToolDefinitions)
 	mux.HandleFunc("GET /api/skills", s.listSkills)
+	mux.HandleFunc("GET /api/skills/search", s.searchSkills)
+	mux.HandleFunc("GET /api/skills/{id}", s.getSkill)
+	mux.HandleFunc("POST /api/skills/import", s.importSkills)
+	mux.HandleFunc("POST /api/tasks/{id}/skills/auto", s.autoSelectSkills)
 	mux.HandleFunc("POST /api/skills", s.createSkill)
 	mux.HandleFunc("PATCH /api/skills/{id}", s.updateSkill)
 	mux.HandleFunc("DELETE /api/skills/{id}", s.deleteSkill)
@@ -168,6 +196,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/endpoints/{id}/tests", s.createEndpointTest)
 	mux.HandleFunc("POST /api/findings/{id}/verify", s.verifyFinding)
 	mux.HandleFunc("GET /api/findings/{id}/contributions", s.findingContributions)
+	mux.HandleFunc("GET /api/engagements/{id}/skill-policy", s.getSkillPolicy)
+	mux.HandleFunc("PUT /api/engagements/{id}/skill-policy", s.putSkillPolicy)
 	mux.HandleFunc("GET /api/engagements/{id}/principals", s.listPrincipals)
 	mux.HandleFunc("POST /api/engagements/{id}/principals", s.createPrincipal)
 	mux.HandleFunc("GET /api/principals/{id}", s.getPrincipal)
@@ -175,6 +205,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/principals/{id}", s.deletePrincipal)
 	mux.HandleFunc("GET /api/principals/{id}/session", s.getPrincipalSession)
 	mux.HandleFunc("POST /api/principals/{id}/session", s.savePrincipalSession)
+	mux.HandleFunc("POST /api/principals/{id}/session/refresh", s.refreshPrincipalSession)
+	mux.HandleFunc("POST /api/principals/{id}/login", s.loginPrincipal)
+	mux.HandleFunc("GET /api/principals/{id}/login-events", s.listPrincipalLoginEvents)
 	mux.HandleFunc("POST /api/principals/{id}/test-login", s.testPrincipalLogin)
 	mux.HandleFunc("GET /api/engagements/{id}/assets", s.listAssets)
 	mux.HandleFunc("GET /api/engagements/{id}/tools", s.listEngagementTools)
@@ -203,6 +236,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{id}/sessions", s.listSessions)
 	mux.HandleFunc("POST /api/tasks/{id}/sessions", s.createSession)
 	mux.HandleFunc("GET /api/tasks/{id}/tool-calls", s.listToolCalls)
+	mux.HandleFunc("POST /api/tasks/{id}/endpoints/import", s.importTaskEndpoints)
 	mux.HandleFunc("POST /api/tasks/{id}/tool-calls", s.gateToolCall)
 	mux.HandleFunc("POST /api/tasks/{id}/browser-scope", s.browserScopeCheck)
 	mux.HandleFunc("GET /api/tasks/{id}/approvals", s.listTaskApprovals)

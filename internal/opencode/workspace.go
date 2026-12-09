@@ -52,6 +52,10 @@ func PrepareWorkspace(base string, taskID, sessionID uuid.UUID, config, plugin [
 		if err := os.WriteFile(w.PluginPath, plugin, 0o600); err != nil {
 			return nil, fmt.Errorf("write plugin: %w", err)
 		}
+		helperPath := filepath.Join(filepath.Dir(w.PluginPath), "session_helpers.mjs")
+		if err := os.WriteFile(helperPath, PluginHelpersSource(), 0o600); err != nil {
+			return nil, fmt.Errorf("write plugin helpers: %w", err)
+		}
 	}
 	return w, nil
 }

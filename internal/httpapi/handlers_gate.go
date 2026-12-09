@@ -101,6 +101,20 @@ func (s *Server) gateToolCall(w http.ResponseWriter, r *http.Request) {
 	}
 
 	targets := parsed.Targets
+	// DNS/recon tools take a bare domain/IP, not an HTTP URL. Validate the
+	// host against allowed domains/CIDRs, but do not reject it merely because
+	// it has no HTTP scheme or port. HTTP tools still use the full URL policy.
+	if isDNSReconTool(req.ToolName) {
+		for i, t := range targets {
+			if t.Prefix == nil && t.Scheme == "" {
+				t.Scheme = "https"
+				if t.Port == 0 {
+					t.Port = 443
+				}
+				targets[i] = t
+			}
+		}
+	}
 	if toolcall.IsInternal(req.ToolName) {
 		// Internal plugin tools never touch a target; their payloads can contain
 		// PoC URLs that must not be mistaken for network scope.
@@ -349,6 +363,20 @@ func isOpaqueRunCommand(toolName string, parsed toolcall.Parsed) bool {
 			".php", ".rb", ".pl", ".ps1", ".lua":
 			return true
 		}
+	}
+	return false
+}
+
+func isDNSReconTool(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	for _, p := range []string{"hackbot_tool_", "hackbot_"} {
+		n = strings.TrimPrefix(n, p)
+	}
+	switch n {
+	case "subfinder", "dnsx", "amass", "assetfinder", "whois", "dig", "host", "nslookup",
+		"httpx", "katana", "nuclei", "nikto", "wpscan", "ffuf", "dirsearch", "feroxbuster",
+		"gobuster", "arjun", "dalfox", "sqlmap", "commix", "ghauri", "subjs", "jsa", "xnlinkfinder":
+		return true
 	}
 	return false
 }

@@ -34,15 +34,44 @@ type skillUpdateRequest struct {
 	Source      *string          `json:"source"`
 	Content     *string          `json:"content"`
 	Files       *json.RawMessage `json:"files"`
+	Enabled     *bool            `json:"enabled"`
 }
 
 func (s *Server) listSkills(w http.ResponseWriter, r *http.Request) {
-	items, err := s.store.ListSkills(r.Context())
+	limit, offset, ok := pagination(w, r)
+	if !ok {
+		return
+	}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	tag := strings.TrimSpace(r.URL.Query().Get("tag"))
+	var enabled *bool
+	if v := r.URL.Query().Get("enabled"); v != "" {
+		if v != "true" && v != "false" {
+			writeValidation(w, "enabled must be true or false")
+			return
+		}
+		b := v == "true"
+		enabled = &b
+	}
+	items, total, err := s.store.ListSkillsMetadata(r.Context(), limit, offset, q, tag, enabled)
 	if err != nil {
 		s.storeErr(w, err, "skills")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total, "limit": limit, "offset": offset})
+}
+
+func (s *Server) getSkill(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUIDParam(w, r, "id")
+	if !ok {
+		return
+	}
+	items, err := s.store.GetSkill(r.Context(), id)
+	if err != nil {
+		s.storeErr(w, err, "skill")
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
 }
 
 func validateSkill(name, source, content string, files json.RawMessage) error {
@@ -133,6 +162,7 @@ func (s *Server) updateSkill(w http.ResponseWriter, r *http.Request) {
 	}
 	it, err := s.store.UpdateSkill(r.Context(), id, store.SkillUpdate{
 		Name: req.Name, Description: req.Description, Source: req.Source, Content: req.Content, Files: req.Files,
+		Enabled: req.Enabled,
 	})
 	if err != nil {
 		s.storeErr(w, err, "skill")

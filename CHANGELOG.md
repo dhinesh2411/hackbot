@@ -1,4 +1,32 @@
-# Changelog
+## 2.2.0 — 2026-12-09
+
+Pointer release for the Phase 8c/8d/8e and P0 work.
+
+- Report redaction for credentials, cookies, tokens and raw bearer values.
+- `http_json` captures Set-Cookie; `http_form` sends Referer/Origin and supports meta CSRF; raw bearer tokens are normalized; login rate limit counts failures only.
+- Reports include principal, endpoint, verification status/reason and fingerprint.
+- Browser HAR and small screenshots are persisted as browser evidence.
+- Skill importer follows symlinked directories inside the allowlist; task detail exposes matrix coverage alongside asset coverage.
+- Docker runtime adds Python/sqlmap/whatweb/nikto and mounts nuclei templates.
+- Docker Desktop WSL mounts fixed: host binds use `\\wsl.localhost` UNC sources (POSIX `/home/...` sources arrived as empty root-owned overlays); mutable opencode state (share DB/state/cache) moved to named volumes seeded by `scripts/bootstrap-opencode-volumes.sh`, so recreates keep opencode config, DB, skills and tools. Image also adds ffuf/gobuster and the pinned SecLists `common.txt` / `raft-small-words.txt` wordlists the tool defaults reference.
+- Context-level WebSocket scope enforcement (popups included).
+- Per-call principals, browser per-principal contexts, 401-only retry policy.
+- Server-side credential vault, browser/http_form/http_json/basic/bearer/cookie login, TOTP, encrypted sessions and login events.
+- Skill catalog metadata/pagination, policy caps, glob include/exclude, auto-selection at task start and planner matrix context.
+- P0 source fixes and expanded security tests.
+
+## 2.1.1 — 2026-12-06
+
+Phase 8c release.
+
+- Principal static headers and bearer localStorage auth, write-only at the API and encrypted at rest.
+- Principal session redaction for human offense/DFIR; service/admin retain state access.
+- Principal-aware findings, host-aware endpoint identity, NULL-principal endpoint-test dedupe.
+- Worker finding endpoint/method/path/fingerprint/principal derivation and stronger duplicate merge.
+- Worker-only gated endpoint import and verify tools; httpx/katana/nuclei JSONL auto-ingest.
+- Safe 2-of-2 verifier: redirect containment, normalized/exact/status matching, cross-principal expectations, session lifecycle.
+- Endpoint matrix host display and import controls; verification attempts table.
+- Phase 8c DB/API test suite; extended smoke coverage.
 
 ## 2.1.0 — 2026-12-06
 
