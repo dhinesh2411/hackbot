@@ -43,6 +43,12 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test ./... -count=1 -timeout 300s
+      - name: Reset test database before race
+        run: |
+          docker run --rm --network host -e PGPASSWORD=hackbot postgres:16-alpine \
+            psql -h 127.0.0.1 -U hackbot -d postgres \
+            -c "DROP DATABASE IF EXISTS hackbot WITH (FORCE);" \
+            -c "CREATE DATABASE hackbot OWNER hackbot;"
       - name: Race
         run: go test -race ./internal/httpapi -count=1 -timeout 300s
 
