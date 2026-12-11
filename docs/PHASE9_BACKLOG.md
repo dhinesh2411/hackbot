@@ -22,6 +22,8 @@ deferred.
 - h1.db read-only search, worker tool, automatic `possible_duplicates`, finding-detail card, optional Compose overlay.
 - Prometheus `/api/metrics`, DB backup script, browser-bridge lifecycle script, full-SecLists opt-in overlay.
 - Automated Playwright UI smoke (16 pages + task detail) and CI `image` job (SPDX SBOM + Trivy SARIF).
+- Three approval modes (manual/semi/auto) with editable task mode; full auto bypasses the opaque run_command prompt while scope stays enforced.
+- Coverage Matrix auto-updates from evidence/findings and explicit clean-test coverage; persisted finding endpoint identity; unauthenticated identity; 5s refresh + principal filter.
 
 ## Deferred
 

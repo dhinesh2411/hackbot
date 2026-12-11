@@ -5,16 +5,16 @@ internal security competitions and engagements. Hackbot owns scope enforcement,
 approvals, evidence and the exploration graph; it delegates every LLM call to
 [opencode](https://opencode.ai) sessions (planner / worker / reporter).
 
-> **Release 2.3.0 — Phase 9: OOB callbacks, report-grade findings and operations.** Adds an HTTP out-of-band collector, multipart uploads, iframe support, HAR/WebSocket viewer, CVSS/VRT/CWE/remediation fields with SARIF export, h1.db duplicate pre-check, Prometheus metrics and backup/bridge tooling. Phase 8c/8d/8e principals, skill catalog, secure login, verifier hardening and report redaction/PDF remain included.
+> **Release 2.3.3 — Phase 9: three approval modes, unlimited-zero budgets, live Coverage Matrix, OOB callbacks and report-grade findings.** Adds manual/semi/fully-automatic approval modes (full auto skips the run_command prompt while scope stays enforced), a Coverage Matrix that follows evidence/findings automatically, an HTTP out-of-band collector, multipart uploads, iframe support, HAR/WebSocket viewer, CVSS/VRT/CWE/remediation fields with SARIF export, h1.db duplicate pre-check, Prometheus metrics and backup/bridge tooling. Phase 8c/8d/8e principals, skill catalog, secure login, verifier hardening and report redaction/PDF remain included.
 >
 > Phase 6: the phase-5 team/RBAC platform gains a real tool registry
 > and per-engagement toolset, structured bulk-paste scope UX with URL path
 > prefixes and an asset preview, a light/dark theme, a Playwright browser tool
 > with gated authenticated flows and browser evidence, and custom MCP server
-> configuration with a connection test. Tasks support **manual approval** or
-> **full automatic** (scope still enforced). **No model/provider is seeded**; see
-> [docs/OPENCODE_AGENTS.md](docs/OPENCODE_AGENTS.md). Graph library: React Flow +
-> dagre. Reports: Markdown-only.
+> configuration with a connection test. Tasks support **manual**, **semi-automatic** or
+> **fully automatic** approval (scope always enforced). **No model/provider is
+> seeded**; see [docs/OPENCODE_AGENTS.md](docs/OPENCODE_AGENTS.md). Graph library:
+> React Flow + dagre. Reports: Markdown, PDF and SARIF.
 
 ## Why this shape
 
@@ -53,90 +53,426 @@ approvals, evidence and the exploration graph; it delegates every LLM call to
   (and can pause for a human). Retests are reporter-labelled opencode sessions;
   their verdict never flips a finding without human confirmation.
 
-## Quickstart
+## Quickstart (existing development machine)
 
-Prerequisites: Go 1.24+, Postgres 14+ (or Docker for `deploy/docker-compose.yml`).
+This is the fast path for a machine that already has the prerequisites and a
+built `bin/hackbot` / `web/out`. For a fresh Linux/Windows machine use
+[Install on another machine](#install-on-another-machine) below.
 
 ```bash
-cp .env.example .env
-
-# Generate real secrets and put them in .env:
-openssl rand -base64 48   # HACKBOT_JWT_SECRET (>= 32 chars)
-openssl rand -base64 32   # HACKBOT_ENCRYPTION_KEY (exactly 32 bytes, base64)
-
-set -a; . ./.env; set +a
-# This workspace already has web/out and a built bin/hackbot:
-./bin/hackbot            # applies db/migrations/*.sql at boot, listens on :8080
-# After UI/source changes:
-# make build             # npm ci/build -> static UI -> embedded Go binary
+./scripts/gen-env.sh          # writes .env with real secrets; prints admin password
+set -a; . ./.env; set +a       # native runs read process env, not .env automatically
+make build                     # web static export + embedded binary
+./bin/hackbot                  # migrations apply at boot; :8080
 ```
 
-Open **http://127.0.0.1:8080/** and sign in with the bootstrap admin (or a role
-user created in Users). The
-Next.js app is a static export embedded in the binary and served at the site
-root; `/_next/*` assets are embedded with `all:out`.
+In a second terminal start the host Playwright bridge:
 
-Verify:
+```bash
+./scripts/browser-bridge.sh start
+```
+
+Open **http://127.0.0.1:8080/** and sign in with `HACKBOT_AUTH_USERNAME` /
+`HACKBOT_AUTH_PASSWORD` from `.env` (the generator prints them). Verify:
 
 ```bash
 curl -s localhost:8080/api/healthz
+curl -s localhost:8080/api/version
 HACKBOT_BASE_URL=http://127.0.0.1:8080 \
 HACKBOT_SMOKE_PASSWORD="$HACKBOT_AUTH_PASSWORD" ./scripts/smoke.sh
 ```
 
-### Running a real task
+The Docker path loads `.env` itself; native binaries do not, so export it in the
+shell (or use a systemd `EnvironmentFile`, PowerShell loader, etc.).
 
-1. Install `opencode` (tested with 2.1.2) and authenticate its provider, **or**
-   create an `openai-compatible` profile with a base URL + API key.
-2. Set `HACKBOT_API_URL` to the URL the plugin should call back (defaults to the
-   listen address, e.g. `http://127.0.0.1:8080`) and `HACKBOT_OPENCODE_BIN` to
-   the binary (default `opencode`).
-3. In the UI: **Engagements** → create + scope, **Assets** → add the in-scope
-   IP/domain/endpoint, **LLM Profiles** → create the provider/native profile,
-   **Tasks** → create with the profile and start.
-4. Watch the task detail live, approve gated calls on **Approvals**, inspect the
-   finding/evidence, check the **Assets → Coverage graph**, and download the
-   per-engagement/per-task Markdown report.
+## Install on another machine
 
-The console uses DB-backed users/roles: sign in as the bootstrap admin (from
-`.env`) or a role user created in **Users**. A fragment token (`/#token=<jwt>`)
-is accepted for operators/CI; fragments are not sent to the server. The legacy
-`/ui/tasks/{id}` URL redirects to `/tasks/detail?id=…`.
+There are four supported shapes. Pick one; they all expose the same API/UI on
+port **8080** and the optional Playwright bridge on **19120**.
 
-`smoke.sh` creates an engagement, asset, profile, task and session, then proves
-all four gate outcomes (auto-approve, pause → human approve, out-of-scope deny,
-destructive-command deny), evidence/finding/coverage and the Markdown report.
-It deletes its engagement at the end.
+| Host | Native (no container) | Docker |
+|---|---|---|
+| Linux | Full support; Go/Node/Postgres/opencode on the host | Full support; Debian image + host opencode mounts (`docker-compose.linux.yml`) |
+| Windows | UI/API + HTTP/browser tools; shell/registry tools need WSL2 or Docker (see limits) | **Recommended for full tooling**: Docker Desktop + WSL2 (`docker-compose.yml`) |
 
-### Using Docker
+### Common prerequisites
+
+| Component | Version / notes |
+|---|---|
+| OS | x86_64 Linux, or Windows 10/11 with WSL2. 4 GB RAM minimum (8 GB recommended), 10 GB disk. |
+| Git | 2.30+ |
+| Go | 1.26+ (`go.mod` requires 1.26.0) |
+| Node.js | 22 LTS (Next.js build + browser bridge) |
+| PostgreSQL | 16 (14+ works); migrations apply at boot |
+| opencode | 2.5+; authenticated provider. Hackbot delegates all LLM calls to it. |
+| Chromium/Chrome | 120+; needed only for `hackbot_browser` and the bridge |
+| Optional tools | `httpx`, `nuclei`, `katana`, `ffuf`, `gobuster`, `sqlmap`, `whatweb`, `nikto`, `arjun`, `commix`, `testssl.sh`; the Docker image includes several, host tools are mounted when present. |
+
+Hackbot is an **API plus a static UI embedded in the Go binary**. The browser
+bridge is a separate host/Node process; it is optional for HTTP-only work but
+required for browser tool calls. No LLM provider is seeded; create a profile in
+the UI or authenticate opencode.
+
+### Native Linux (no Docker)
+
+Tested on Debian/Ubuntu/Kali. Run as a normal user; use a service account for
+production.
+
+1. **System packages** (Debian/Ubuntu; adapt package names for your distro):
+
+   ```bash
+   sudo apt update
+   sudo apt install -y git curl ca-certificates build-essential \
+     postgresql postgresql-client python3 python3-pip chromium
+   # Node 22 (the distro package may be older):
+   curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+   sudo apt install -y nodejs
+   ```
+
+   Install Go 1.26+ from <https://go.dev/dl/> if your distro packages an older
+   version. Install opencode from <https://opencode.ai/> and verify:
+
+   ```bash
+   go version          # go1.26.x
+   node --version      # v22.x
+   opencode --version
+   opencode auth login
+   ```
+
+2. **PostgreSQL**:
+
+   ```bash
+   sudo systemctl enable --now postgresql
+   sudo -u postgres psql
+   ```
+
+   In `psql` create a role/database (use a strong password; the generated
+   `.env` below contains `POSTGRES_PASSWORD` you can reuse):
+
+   ```sql
+   CREATE USER hackbot WITH PASSWORD 'replace-with-your-db-password';
+   CREATE DATABASE hackbot OWNER hackbot;
+   \q
+   ```
+
+3. **Clone and configure**:
+
+   ```bash
+   git clone https://github.com/dhinesh2411/hackbot.git
+   cd hackbot
+   ./scripts/gen-env.sh          # refuses to overwrite an existing .env
+   ```
+
+   Edit `.env` for native execution. Minimum changes:
+
+   ```dotenv
+   HACKBOT_DATABASE_URL=postgres://hackbot:replace-with-your-db-password@127.0.0.1:5432/hackbot?sslmode=disable
+   HACKBOT_OPENCODE_BIN=/usr/local/bin/opencode   # or `opencode` on PATH
+   HACKBOT_API_URL=http://127.0.0.1:8080
+   HACKBOT_BROWSER_URL=http://127.0.0.1:19120     # host bridge, native run
+   CHROME_PATH=/usr/bin/chromium
+   HACKBOT_WORKDIR=/home/<you>/.hackbot/workspaces  # writable by the run user
+   ```
+
+   `gen-env.sh` also generates `HACKBOT_BROWSER_TOKEN`; keep it. Optional:
+
+   ```dotenv
+   HACKBOT_SKILLS_DIRS=/home/<you>/.config/opencode/skills,/home/<you>/.agents/skills
+   HACKBOT_H1_DB=/home/<you>/h1-brain/data/h1.db
+   HACKBOT_OOB_BASE_URL=http://<reachable-address>:8080   # for OOB callbacks
+   ```
+
+   Create the work directory and make `.env` private:
+
+   ```bash
+   mkdir -p /home/<you>/.hackbot/workspaces
+   chmod 600 .env
+   ```
+
+4. **Build the UI and binary**:
+
+   ```bash
+   make build     # npm ci/build -> web/out -> embedded Go binary
+   # or: cd web && npm ci && npm run build && cd .. && go build -o bin/hackbot ./cmd/hackbot
+   ```
+
+5. **Run**:
+
+   ```bash
+   set -a; . ./.env; set +a
+   ./bin/hackbot
+   ```
+
+   Migrations run automatically. If port 8080 is in use set `HACKBOT_ADDR` (e.g.
+   `127.0.0.1:9090`); also update `HACKBOT_API_URL`/`HACKBOT_BROWSER_URL` and
+   the UI origin accordingly.
+
+6. **Browser bridge** (second terminal):
+
+   ```bash
+   cd browser-bridge && npm ci && cd ..
+   ./scripts/browser-bridge.sh start       # uses HACKBOT_BROWSER_TOKEN + CHROME_PATH
+   ./scripts/browser-bridge.sh status
+   ```
+
+7. Open <http://127.0.0.1:8080/>. Create a role user if you do not want to use
+   the bootstrap admin; create an LLM profile under **LLM Profiles**.
+
+8. **Optional systemd service** (replace paths/user):
+
+   ```ini
+   [Unit]
+   Description=Hackbot
+   After=network-online.target postgresql.service
+   [Service]
+   Type=simple
+   User=hackbot
+   WorkingDirectory=/opt/hackbot
+   EnvironmentFile=/opt/hackbot/.env
+   ExecStart=/opt/hackbot/bin/hackbot
+   Restart=on-failure
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+   Run the browser bridge under the same account (or a second unit) with
+   `HACKBOT_BROWSER_TOKEN`, `PORT=19120`, and `CHROME_PATH` exported.
+
+### Native Windows (no Docker)
+
+> **Recommended for Windows:** use **WSL2 + the native Linux steps** (or the
+> Docker Desktop method below). The fully native Windows binary runs the API,
+> UI, HTTP and browser tools, but `hackbot_run_command` executes through
+> `/bin/bash` and the bundled shell tools are Linux utilities. Full shell/registry
+> tool execution therefore needs WSL2 or Docker (Git Bash is only used to build/configure, not to run shell tools).
+
+Fully native Windows steps (API/UI/HTTP/browser):
+
+1. Install **Git for Windows** (Git Bash), **Go 1.26+**, **Node.js 22**, **PostgreSQL 16**
+   (EDB installer), **Google Chrome**, and the Windows build of **opencode** from
+   <https://opencode.ai/>. Verify in PowerShell:
+
+   ```powershell
+   go version
+   node --version
+   opencode --version
+   ```
+
+2. Create the database with **SQL Shell (psql)** or pgAdmin:
+
+   ```sql
+   CREATE USER hackbot WITH PASSWORD 'replace-with-your-db-password';
+   CREATE DATABASE hackbot OWNER hackbot;
+   ```
+
+3. Clone in Git Bash and generate `.env`:
+
+   ```bash
+   git clone https://github.com/dhinesh2411/hackbot.git
+   cd hackbot
+   ./scripts/gen-env.sh
+   ```
+
+   Edit `.env` in Notepad/VS Code. Use Windows paths and the native bridge URL:
+
+   ```dotenv
+   HACKBOT_DATABASE_URL=postgres://hackbot:replace-with-your-db-password@127.0.0.1:5432/hackbot?sslmode=disable
+   HACKBOT_ADDR=127.0.0.1:8080
+   HACKBOT_OPENCODE_BIN=opencode
+   HACKBOT_API_URL=http://127.0.0.1:8080
+   HACKBOT_BROWSER_URL=http://127.0.0.1:19120
+   HACKBOT_BROWSER_TOKEN=<generated by gen-env.sh>
+   CHROME_PATH=C:\Program Files\Google\Chrome\Application\chrome.exe
+   HACKBOT_WORKDIR=C:\hackbot-workspaces
+   ```
+
+   Create `C:\hackbot-workspaces` (PowerShell:
+   `New-Item -ItemType Directory -Force C:\hackbot-workspaces`).
+
+4. Build in **Git Bash**:
+
+   ```bash
+   cd web && npm ci && npm run build && cd ..
+   go build -o bin/hackbot.exe ./cmd/hackbot
+   ```
+
+5. Run with the environment loaded. Git Bash:
+
+   ```bash
+   set -a; . ./.env; set +a
+   ./bin/hackbot.exe
+   ```
+
+   PowerShell equivalent:
+
+   ```powershell
+   Get-Content .env | ForEach-Object {
+     if ($_ -match '^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
+       [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+     }
+   }
+   .\bin\hackbot.exe
+   ```
+
+6. Start the browser bridge in a second PowerShell window (or Task Scheduler):
+
+   ```powershell
+   cd browser-bridge
+   npm ci
+   $env:HACKBOT_BROWSER_TOKEN = "<paste from .env>"
+   $env:PORT = "19120"
+   $env:CHROME_PATH = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+   node server.js
+   ```
+
+7. Open <http://127.0.0.1:8080/>. For a Windows service use **NSSM** or Task
+   Scheduler with `bin\hackbot.exe` and the same environment; run the bridge as a
+   second service.
+
+### Docker (Linux and Windows)
+
+The image contains the Go binary + static UI + Debian runtime tools
+(sqlmap/whatweb/nikto/ffuf/gobuster/arjun/commix/testssl.sh). **opencode is not
+baked in**: the container mounts the host opencode binary/config, skills, Go
+tools and nuclei templates. Mutable opencode state lives in named volumes, so
+container recreates keep it. Without the opencode mount the UI/API works but
+tasks cannot start.
+
+Common Docker prep:
 
 ```bash
-cp .env.example .env   # fill in JWT secret, encryption key, DB password
-docker compose -f deploy/docker-compose.yml up --build
+cd hackbot
+./scripts/gen-env.sh
+# edit .env:
+#   HACKBOT_BROWSER_URL=http://host.docker.internal:19120
+#   HACKBOT_BROWSER_TOKEN=<generated>
+#   HACKBOT_HOST_HOME / HACKBOT_HOST_UNC as described below
 ```
 
-The app container waits for `postgres` to become healthy and applies migrations
-itself. The Dockerfile builds the static UI in a Node stage, embeds it in a
-CGO-free Go binary, and runs on distroless.
-
-**Docker task execution uses the host opencode CLI via bind mounts.** The image
-itself does not package opencode; `deploy/docker-compose.yml` mounts the host
-opencode binary, `.config/opencode`, skills, Go tools and nuclei templates
-(via `$HACKBOT_HOST_UNC`, default `\\wsl.localhost\kali-linux\home\kali` — the
-UNC form is required on Docker Desktop/WSL2, POSIX `/home/...` bind sources
-arrive as empty overlays) into the container and sets
-`HACKBOT_OPENCODE_BIN=/usr/local/bin/opencode`. Mutable opencode state (share
-DB/state/cache) lives in named volumes seeded from the host by
-`scripts/bootstrap-opencode-volumes.sh`; the volumes survive container
-recreates. This is a current-machine setup: install/authenticate opencode on
-Kali first. Without the mount the UI/API/seed still runs, but tasks cannot
-start. For a portable image, package opencode + provider auth into the image.
-Seed inside the Docker stack with:
+Start the host browser bridge in a separate terminal:
 
 ```bash
-./scripts/compose.sh exec -T postgres \
-  psql -U "${POSTGRES_USER:-hackbot}" -d "${POSTGRES_DB:-hackbot}" < scripts/seed_demo.sql
+cd browser-bridge && npm ci && cd ..
+./scripts/browser-bridge.sh start
 ```
+
+The Compose stack also exposes the container health check at
+`/api/healthz`; use `./scripts/compose.sh logs -f hackbot` for logs.
+
+#### Docker on Linux (native Docker Engine)
+
+1. Install Docker Engine 24+ and the Compose plugin, add your user to `docker`
+   (log out/in), and install/authenticate **opencode on the host**. Ensure these
+   host paths exist (or edit/remove the mounts in the override):
+
+   ```text
+   ~/.opencode/bin/opencode
+   ~/.config/opencode
+   ~/.agents/skills
+   ~/go/bin
+   ~/nuclei-templates
+   ```
+
+2. Set `HACKBOT_HOST_HOME=/home/<you>` and `HACKBOT_BROWSER_URL` in `.env`, then
+   start with the **Linux POSIX mount override** (the base file uses
+   Docker Desktop/WSL2 UNC paths):
+
+   ```bash
+   ./scripts/compose.sh -f deploy/docker-compose.linux.yml up -d --build
+   ./scripts/compose.sh ps
+   ```
+
+3. Open <http://localhost:8080/>. The container reaches the host bridge through
+   `host.docker.internal` (Compose adds `host-gateway`).
+
+4. Optional local h1.db and full wordlists (POSIX sources):
+
+   ```bash
+   # add HACKBOT_H1_DB=/h1-brain/data/h1.db to .env
+   ./scripts/compose.sh -f deploy/docker-compose.h1-linux.yml up -d
+   # full SecLists:
+   ./scripts/fetch-seclists.sh ~/seclists-full
+   # add HACKBOT_SECLISTS_DIR=/home/<you>/seclists-full to .env
+   ./scripts/compose.sh -f deploy/docker-compose.wordlists.yml up -d
+   ```
+
+5. Stop without deleting data: `./scripts/compose.sh down` (never `down -v`
+   unless you intend to delete Postgres/opencode volumes).
+
+#### Docker on Windows (Docker Desktop + WSL2)
+
+1. Install **Docker Desktop**, enable the WSL2 backend and integration for your
+   distro. Install/authenticate **opencode and Chromium inside that WSL distro**
+   (the container mounts the WSL paths).
+
+2. Clone **inside WSL** (not on `C:\`) and generate `.env` from that shell:
+
+   ```bash
+   git clone https://github.com/dhinesh2411/hackbot.git
+   cd hackbot
+   ./scripts/gen-env.sh
+   ```
+
+3. Edit `.env` for Docker Desktop:
+
+   ```dotenv
+   HACKBOT_HOST_UNC=\\wsl.localhost\Ubuntu\home\<you>
+   HACKBOT_BROWSER_URL=http://host.docker.internal:19120
+   HACKBOT_BROWSER_TOKEN=<generated>
+   HACKBOT_OPENCODE_BIN=/usr/local/bin/opencode
+   ```
+
+   Use your actual distro/username; the default in `.env.example` is
+   `\\wsl.localhost\kali-linux\home\kali`. Do **not** replace this with a POSIX
+   `/home/...` path: Docker Desktop mistranslates those bind sources.
+
+4. From WSL start the stack and the host bridge:
+
+   ```bash
+   ./scripts/compose.sh up -d --build       # uses docker.exe fallback automatically
+   ./scripts/browser-bridge.sh start
+   ./scripts/compose.sh ps
+   ```
+
+5. Open <http://localhost:8080/> (WSL2 localhost forwarding). If the Windows
+   firewall blocks it, allow Docker Desktop/port 8080 in Windows Defender.
+
+6. Optional WSL-side h1.db / full SecLists (UNC / WSL paths):
+
+   ```bash
+   # HACKBOT_H1_DB=/h1-brain/data/h1.db in .env
+   ./scripts/compose.sh -f deploy/docker-compose.h1.yml up -d
+   # HACKBOT_SECLISTS_DIR=\\wsl.localhost\Ubuntu\home\<you>\seclists-full in .env
+   ./scripts/compose.sh -f deploy/docker-compose.wordlists.yml up -d
+   ```
+
+7. Logs/backup/stop:
+
+   ```bash
+   ./scripts/compose.sh logs -f hackbot
+   ./scripts/backup.sh backups
+   ./scripts/compose.sh down          # keeps named volumes
+   ```
+
+### Verify any installation
+
+```bash
+curl -s http://127.0.0.1:8080/api/healthz
+curl -s http://127.0.0.1:8080/api/version
+curl -s http://127.0.0.1:8080/api/metrics -H "Authorization: Bearer $TOKEN"
+HACKBOT_BASE_URL=http://127.0.0.1:8080 \
+HACKBOT_SMOKE_USER=admin \
+HACKBOT_SMOKE_PASSWORD="$HACKBOT_AUTH_PASSWORD" ./scripts/smoke.sh
+```
+
+Then in the UI: **Engagements** → create + scope, **Assets** → add in-scope
+targets, **LLM Profiles** → create provider/native profile, **Tasks** → create
+with the profile and start. Watch the task detail live, approve gated calls on
+**Approvals**, and inspect findings/evidence/Coverage Matrix.
+
+Backups: `./scripts/backup.sh backups` writes a Postgres custom dump + SHA-256.
+Docker named volumes survive `compose down`; do not use `down -v` for routine
+upgrades. Database migrations are forward-only and apply at boot.
 
 ## Tests
 
@@ -197,7 +533,7 @@ Useful overrides:
 | Light/dark CSS-variable theme; graph/JSON/evidence variants verified | ✅ |
 | Playwright browser tool: auth flows, scope-gated actions, browser evidence | ✅ |
 | Custom MCP servers: CRUD, test, worker-only merge, default needs_approval | ✅ |
-| Manual approval / full automatic task mode (scope still enforced) | ✅ |
+| Manual / semi / fully automatic approval modes (scope still enforced) | ✅ |
 | Assets: tree, coverage graph, per-task exploration graph | ✅ |
 | Traffic: evidence list, request/response viewer, gate replay | ✅ |
 | Approvals: pending, history filters, rule CRUD + tester | ✅ |
@@ -209,12 +545,12 @@ Useful overrides:
 | LLM failover + all-profiles `stalled` reason + session heartbeat | ✅ |
 | Bounded opencode timeout/process-group kill; Postgres retry/reconcile | ✅ |
 | SSE event IDs + `last_event_id` resume; demo seed; Runbook/failure-mode docs | ✅ |
-| PDF report export | ⏳ phase 7 |
-| Recording HTTP proxy for evidence | ⏳ phase 7 (direct capture is used now) |
-| Worker egress sandbox / DNS-rebinding defense | ⏳ phase 7 |
+| PDF report export + CVSS/VRT/CWE/remediation + SARIF | ✅ |
+| Recording HTTP proxy for evidence | ⏳ deferred (direct capture is used now) |
+| Worker egress sandbox / DNS-rebinding defense | ⏳ deferred |
 
 Explicit non-goals for this phase: browser-extension capture, external
-recon/ScopeSentry sync, noise governor/rate pacing, multi-tenant auth, PDF.
+recon/ScopeSentry sync, noise governor/rate pacing, multi-tenant auth.
 
 ### Phase 5 team demo
 
@@ -253,9 +589,9 @@ recon/ScopeSentry sync, noise governor/rate pacing, multi-tenant auth, PDF.
 - **Graphs:** `@xyflow/react` (React Flow) + `dagre` layered layout for both the
   asset coverage graph and the per-task exploration graph. Reliable static-export
   click-through without WebGL/canvas dependencies.
-- **Reports:** Markdown-only for phase 3. Per-engagement and per-task exports are
-  standalone (severity groups, evidence excerpts, exploration chain). PDF is
-  deferred; `/api/tasks/{id}/report.pdf` returns 501.
+- **Reports:** Markdown, PDF and SARIF. Per-engagement and per-task exports are
+  standalone (severity groups, evidence excerpts, exploration chain, CVSS/VRT/
+  CWE/remediation context).
 
 ## Layout
 

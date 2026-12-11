@@ -3,21 +3,28 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 
 	"github.com/dhinesh2411/hackbot/internal/store"
 )
 
+type evidenceCoverage struct {
+	VulnerabilityClass string `json:"vulnerability_class"`
+	Result             string `json:"result"`
+}
+
 type evidenceCreateRequest struct {
-	TaskID      *uuid.UUID      `json:"task_id"`
-	PrincipalID *uuid.UUID      `json:"principal_id"`
-	Request     json.RawMessage `json:"request"`
-	Response    json.RawMessage `json:"response"`
-	Method      string          `json:"method"`
-	URL         string          `json:"url"`
-	StatusCode  *int            `json:"status_code"`
-	Source      string          `json:"source"`
+	TaskID      *uuid.UUID        `json:"task_id"`
+	PrincipalID *uuid.UUID        `json:"principal_id"`
+	Request     json.RawMessage   `json:"request"`
+	Response    json.RawMessage   `json:"response"`
+	Method      string            `json:"method"`
+	URL         string            `json:"url"`
+	StatusCode  *int              `json:"status_code"`
+	Source      string            `json:"source"`
+	Coverage    *evidenceCoverage `json:"coverage"`
 }
 
 func (s *Server) createEvidence(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +51,18 @@ func (s *Server) createEvidence(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, "source must be tool, proxy, manual, browser or oob")
 		return
 	}
+	if req.Coverage != nil {
+		if canonicalVulnClass(req.Coverage.VulnerabilityClass) == "" {
+			writeValidation(w, "coverage.vulnerability_class must be a known class")
+			return
+		}
+		switch strings.ToLower(strings.TrimSpace(req.Coverage.Result)) {
+		case "tested_clean", "tested_vulnerable", "inconclusive", "tested_inconclusive":
+		default:
+			writeValidation(w, "coverage.result must be tested_clean, tested_vulnerable or inconclusive")
+			return
+		}
+	}
 	if req.TaskID != nil {
 		task, err := s.store.GetTask(r.Context(), *req.TaskID)
 		if err != nil {
@@ -66,6 +85,7 @@ func (s *Server) createEvidence(w http.ResponseWriter, r *http.Request) {
 		s.storeErr(w, err, "evidence")
 		return
 	}
+	s.autoCoverageFromEvidence(r.Context(), e, req.Coverage)
 	writeJSON(w, http.StatusCreated, e)
 }
 

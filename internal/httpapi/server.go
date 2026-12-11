@@ -26,7 +26,7 @@ import (
 // Version is overridable at build time:
 //
 //	go build -ldflags "-X github.com/dhinesh2411/hackbot/internal/httpapi.Version=1.2.3"
-var Version = "2.3.0"
+var Version = "2.3.3"
 
 // TaskRunner is implemented by the orchestrator.
 type TaskRunner interface {

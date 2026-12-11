@@ -483,6 +483,22 @@ unapplied.
 
 ## Phase 9 operations (2.3.0)
 
+### Approval modes and Coverage Matrix (2.3.1)
+
+- `manual`: only explicit approval rules (safe HTTP reads, internal tools) auto-approve.
+- `semi`: safe registry tools auto-approve; `needs_approval`/destructive tools and opaque
+  `run_command` wait for a human.
+- `auto`: every tool auto-approves, including opaque shell commands and destructive tools.
+  The hard scope gate still runs; use this only when you accept that shell commands can
+  reach beyond the parsed target.
+- Switch modes at task creation or with the task-detail selector / `PATCH /api/tasks/{id}`;
+  existing `manual` tasks were migrated to `semi` to preserve their old safe-auto behavior.
+- Coverage Matrix: evidence auto-registers its endpoint; a finding marks its
+  endpoint × vulnerability class × principal as `tested_vulnerable`; clean tests pass
+  `vulnerability_class` + `coverage_result=tested_clean` on `hackbot_http_request`.
+  The matrix includes the unauthenticated identity and refreshes every 5s; the task
+  detail shows the same summary.
+
 ### OOB HTTP callbacks
 
 - Set `HACKBOT_OOB_BASE_URL` to an address the **target** can reach. The default

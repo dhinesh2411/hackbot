@@ -33,7 +33,7 @@ var (
 	ToolCategories       = []string{"recon", "web_probe", "fuzzing", "vuln_scan", "injection", "js_analysis", "tls", "misc"}
 	RiskTiers            = []string{"safe", "needs_approval", "destructive"}
 	ToolKinds            = []string{"local_binary", "mcp_server"}
-	ApprovalModes        = []string{"manual", "auto"}
+	ApprovalModes        = []string{"manual", "semi", "auto"}
 	MCPTransports        = []string{"stdio", "http", "sse"}
 	MCPAgentRoles        = []string{"planner", "worker", "reporter"}
 	SkillSources         = []string{"builtin", "imported", "ai-generated"}
@@ -350,6 +350,8 @@ type Finding struct {
 	Endpoint           string          `json:"endpoint,omitempty"`
 	Method             string          `json:"method,omitempty"`
 	Path               string          `json:"path,omitempty"`
+	Param              string          `json:"param,omitempty"`
+	VulnerabilityClass string          `json:"vulnerability_class,omitempty"`
 	CVSSVector         string          `json:"cvss_vector,omitempty"`
 	CVSSScore          *float64        `json:"cvss_score,omitempty"`
 	VRT                string          `json:"vrt,omitempty"`

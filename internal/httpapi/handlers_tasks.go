@@ -39,6 +39,7 @@ type taskUpdateRequest struct {
 	CampaignID            *uuid.UUID `json:"campaign_id"`
 	ClearCampaign         bool       `json:"clear_campaign"`
 	IncidentNotes         *string    `json:"incident_notes"`
+	ApprovalMode          *string    `json:"approval_mode"`
 }
 
 var taskTransitions = map[string][]string{
@@ -88,10 +89,10 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.ApprovalMode == "" {
-		req.ApprovalMode = "manual"
+		req.ApprovalMode = "semi"
 	}
 	if !model.Contains(model.ApprovalModes, req.ApprovalMode) {
-		writeValidation(w, "approval_mode must be manual or auto")
+		writeValidation(w, "approval_mode must be manual, semi or auto")
 		return
 	}
 	toolIDs, err := s.store.EnabledToolIDsForEngagement(r.Context(), req.EngagementID)
@@ -168,18 +169,20 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Omitted budget fields use the server default. An explicit 0 means
+	// unlimited (the orchestrator only enforces positive budgets).
 	budgetTokens := s.cfg.DefaultTaskBudgetTokens
 	if budgetTokens <= 0 {
 		budgetTokens = 4000000
 	}
-	if req.BudgetTokens != nil && *req.BudgetTokens > 0 {
+	if req.BudgetTokens != nil {
 		budgetTokens = *req.BudgetTokens
 	}
 	budgetTurns := s.cfg.DefaultTaskBudgetTurns
 	if budgetTurns <= 0 {
 		budgetTurns = 1000
 	}
-	if req.BudgetTurns != nil && *req.BudgetTurns > 0 {
+	if req.BudgetTurns != nil {
 		budgetTurns = *req.BudgetTurns
 	}
 	maxWorkers := 1
@@ -275,7 +278,7 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Goal == nil && req.Status == nil && req.BudgetTokens == nil && req.BudgetTurns == nil &&
 		req.MaxWorkers == nil && req.WorkerRotationEnabled == nil && req.CampaignID == nil &&
-		!req.ClearCampaign && req.IncidentNotes == nil {
+		!req.ClearCampaign && req.IncidentNotes == nil && req.ApprovalMode == nil {
 		writeValidation(w, "provide at least one editable task field")
 		return
 	}
@@ -283,7 +286,7 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 	if role == "dfir" {
 		if req.Goal != nil || req.Status != nil || req.BudgetTokens != nil || req.BudgetTurns != nil ||
 			req.MaxWorkers != nil || req.WorkerRotationEnabled != nil || req.CampaignID != nil ||
-			req.ClearCampaign {
+			req.ClearCampaign || req.ApprovalMode != nil {
 			writeErr(w, http.StatusForbidden, "forbidden", "dfir may only edit incident_notes", nil)
 			return
 		}
@@ -342,24 +345,17 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, "incident_notes must be <= 20000 chars")
 		return
 	}
-	if req.BudgetTokens != nil && *req.BudgetTokens == 0 {
-		v := s.cfg.DefaultTaskBudgetTokens
-		if v <= 0 {
-			v = 4000000
+	if req.ApprovalMode != nil {
+		if !model.Contains(model.ApprovalModes, *req.ApprovalMode) {
+			writeValidation(w, "approval_mode must be manual, semi or auto")
+			return
 		}
-		req.BudgetTokens = &v
-	}
-	if req.BudgetTurns != nil && *req.BudgetTurns == 0 {
-		v := s.cfg.DefaultTaskBudgetTurns
-		if v <= 0 {
-			v = 1000
-		}
-		req.BudgetTurns = &v
 	}
 	t, err := s.store.UpdateTask(r.Context(), id, store.TaskUpdate{
 		Goal: req.Goal, Status: req.Status, BudgetTokens: req.BudgetTokens, BudgetTurns: req.BudgetTurns,
 		MaxWorkers: req.MaxWorkers, WorkerRotationEnabled: req.WorkerRotationEnabled,
 		CampaignID: req.CampaignID, ClearCampaign: req.ClearCampaign, IncidentNotes: req.IncidentNotes,
+		ApprovalMode: req.ApprovalMode,
 	})
 	if err != nil {
 		s.storeErr(w, err, "task")

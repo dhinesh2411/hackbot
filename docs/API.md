@@ -244,7 +244,7 @@ curl -N "localhost:8080/api/approvals/stream?access_token=$TOKEN"
 | GET/POST | `/api/findings` | Filters: `engagement_id`,`task_id`,`status`,`severity`,`q` |
 | GET/PATCH/DELETE | `/api/findings/{id}` | GET inlines `evidence` |
 | POST | `/api/findings/bulk-status` | `{ids:[uuid…],status}` (max 500) |
-| POST/GET | `/api/evidence` / `/api/evidence/{id}` | Raw request/response + SHA-256 |
+| POST/GET | `/api/evidence` / `/api/evidence/{id}` | Raw request/response + SHA-256; optional `coverage:{vulnerability_class,result}` records a matrix test |
 | GET | `/api/tasks/{id}/report.md` | `?download=1` sets attachment |
 | GET | `/api/tasks/{id}/report.pdf` | PDF export (summary + CVSS/VRT/CWE/remediation) |
 | GET | `/api/tasks/{id}/report.sarif` | SARIF 2.1.0 export |
@@ -748,8 +748,11 @@ The decision reason reports `risk_tier:safe`, `risk_tier:destructive`,
 
 ## 2. Task approval mode
 
-`POST /api/tasks` accepts `"approval_mode": "manual" | "auto"` (default
-`manual`). The task response includes `approval_mode` and `tool_ids`. The UI
+`POST /api/tasks` accepts `"approval_mode": "manual" | "semi" | "auto"`
+(default `semi`). `manual` auto-approves only explicit rules/internal tools;
+`semi` also auto-approves safe registry tools; `auto` auto-approves everything
+(including opaque shell commands and destructive tools) while the scope gate is
+still enforced. `PATCH /api/tasks/{id}` accepts `approval_mode` too. The task response includes `approval_mode` and `tool_ids`. The UI
 exposes a single Manual/Full automatic control and one “Create scan” button.
 There is no endpoint to change the mode of a running task.
 
@@ -899,7 +902,7 @@ unavailable.
 
 ## Phase 8c
 
-`POST /api/tasks/{id}/endpoints/import` imports endpoint records for the task's engagement (service/admin). Principals accept write-only `headers` and `token_storage_key`; responses expose `header_names` only. Human offense/DFIR session GET is redacted to cookie names/storage origins; service/admin receive state and static headers. Findings accept optional endpoint/method/path/param/vulnerability_class and expose derived endpoint/method/path/fingerprint. `POST /api/findings/{id}/verify` accepts `{mode,principal_id,expect}`; attempts/verification fields are returned.
+`POST /api/tasks/{id}/endpoints/import` imports endpoint records for the task's engagement (service/admin). Principals accept write-only `headers` and `token_storage_key`; responses expose `header_names` only. Human offense/DFIR session GET is redacted to cookie names/storage origins; service/admin receive state and static headers. Findings accept optional endpoint/method/path/param/vulnerability_class; the identity is persisted and exposed with the fingerprint. Evidence rows auto-create endpoints, a finding marks its endpoint × class × principal `tested_vulnerable`, and evidence `coverage:{vulnerability_class,result}` records `tested_clean`/`inconclusive`. The matrix always includes the unauthenticated identity, so NULL-principal tests count. `POST /api/findings/{id}/verify` accepts `{mode,principal_id,expect}`; attempts/verification fields are returned.
 
 ## Phase 8e-1a — server-side principal login
 

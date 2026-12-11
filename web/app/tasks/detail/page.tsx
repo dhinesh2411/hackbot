@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, downloadFile, errMessage } from "@/lib/api";
+import { api, downloadFile, errMessage, jsonInit } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useApi, useInterval, useQueryParam, useSSE } from "@/lib/hooks";
 import type {
@@ -46,6 +46,7 @@ export default function TaskDetailPage() {
   const [chatBusy, setChatBusy] = useState(false);
   const [budgetTokens, setBudgetTokens] = useState(0);
   const [budgetTurns, setBudgetTurns] = useState(0);
+  const [approvalMode, setApprovalMode] = useState("");
   const [coverageNote, setCoverageNote] = useState("");
   const prevCoverage = useRef<{ total: number; percent: number } | null>(null);
   const [debug, setDebug] = useState<unknown>(null);
@@ -66,6 +67,16 @@ export default function TaskDetailPage() {
   const campaigns = useApi<ListResponse<Campaign>>("/api/campaigns?limit=100");
   const [notes, setNotes] = useState("");
   const [campaignId, setCampaignId] = useState("");
+
+  useEffect(() => {
+    if (task.data?.approval_mode) setApprovalMode(task.data.approval_mode);
+  }, [task.data?.approval_mode]);
+
+  const saveApprovalMode = async (next: string) => {
+    setApprovalMode(next);
+    try { await api(`/api/tasks/${id}`, jsonInit("PATCH", { approval_mode: next })); task.refresh(); }
+    catch (e) { setActionError(errMessage(e)); }
+  };
 
   const scheduleRefresh = useCallback(() => {
     if (refreshTimer.current) return;
@@ -195,7 +206,13 @@ export default function TaskDetailPage() {
         <>
           <div className="grid grid-4">
             <Stat label="Status" value={<StatusPill status={task.data.status} />} sub={task.data.started_at ? `started ${fmtTime(task.data.started_at)}` : "not started"} />
-            <Stat label="Approval mode" value={<Pill tone={task.data.approval_mode === "auto" ? "warn" : "muted"}>{task.data.approval_mode === "auto" ? "full automatic" : "manual"}</Pill>} sub={task.data.approval_mode === "auto" ? "scope still enforced" : "risk tiers + rules"} />
+            <Stat label="Approval mode" value={canWrite ? (
+              <select value={approvalMode} onChange={e => saveApprovalMode(e.target.value)} aria-label="Approval mode">
+                <option value="manual">Manual</option>
+                <option value="semi">Semi automatic</option>
+                <option value="auto">Fully automatic</option>
+              </select>
+            ) : <Pill tone={task.data.approval_mode === "auto" ? "warn" : task.data.approval_mode === "semi" ? "info" : "muted"}>{task.data.approval_mode === "auto" ? "full automatic" : task.data.approval_mode === "semi" ? "semi automatic" : "manual"}</Pill>} sub={task.data.approval_mode === "auto" ? "everything auto; scope still enforced" : task.data.approval_mode === "semi" ? "safe auto; risky + opaque shell need human" : "rules only; everything else needs human"} />
             <Stat label="Toolset" value={(task.data.tool_ids || []).length} sub="snapshot at creation" />
             <Stat label="Budget" value={`${usage.data?.totals.tokens ?? task.data.tokens_used} / ${task.data.budget_tokens || "∞"} tok`}
               sub={<><Progress value={usage.data?.totals.tokens ?? task.data.tokens_used} max={task.data.budget_tokens || 0} /> {usage.data?.totals.turns ?? task.data.turns_used} / {task.data.budget_turns || "∞"} turns</>} />
@@ -211,7 +228,7 @@ export default function TaskDetailPage() {
           <Card>
             <div className="row"><h2 style={{ margin: 0 }}>Budget headroom</h2><div className="spacer" /><span className="muted small">remaining: {task.data.budget_tokens ? Math.max(0, task.data.budget_tokens - (usage.data?.totals.tokens ?? task.data.tokens_used)) : "∞"} tokens · {task.data.budget_turns ? Math.max(0, task.data.budget_turns - (usage.data?.totals.turns ?? task.data.turns_used)) : "∞"} turns</span></div>
             {canWrite ? <div className="row" style={{ marginTop: 8 }}><input type="number" min={0} max={20000000} value={budgetTokens} onChange={e => setBudgetTokens(Number(e.target.value))} style={{ maxWidth: 180 }} /><span className="muted small">tokens</span><input type="number" min={0} max={5000} value={budgetTurns} onChange={e => setBudgetTurns(Number(e.target.value))} style={{ maxWidth: 140 }} /><span className="muted small">turns</span><Button onClick={saveBudget}>Raise / update budget</Button></div> : <p className="muted small">Read-only role.</p>}
-            <p className="help">Budgets are the adaptive stop control; there is no wall-clock task cap. The planner stops on no uncovered direction or budget exhaustion, with a high round-count safety backstop.</p>
+            <p className="help">Budgets are the adaptive stop control; there is no wall-clock task cap. 0 means unlimited for either field. The planner stops on no uncovered direction or budget exhaustion, with a high round-count safety backstop.</p>
           </Card>
           {debugError ? <ErrorBox message={debugError} /> : null}
           {debug ? <Card><h2>Debug: exact worker session context</h2><p className="muted small">Exact system prompt, tool list and attached skills saved at session start.</p><JsonBlock value={debug} maxHeight={620} /></Card> : null}

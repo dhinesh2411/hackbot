@@ -1,0 +1,9 @@
+# Optional overlay for native Linux Docker: mount the host h1-brain directory
+# with a POSIX source. For Docker Desktop/WSL2 use docker-compose.h1.yml (UNC).
+#
+#   HACKBOT_HOST_HOME=/home/<you>
+#   ./scripts/compose.sh -f deploy/docker-compose.h1-linux.yml up -d
+services:
+  hackbot:
+    volumes:
+      - ${HACKBOT_HOST_HOME:-/home/kali}/h1-brain:/h1-brain:ro

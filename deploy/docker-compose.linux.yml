@@ -1,0 +1,16 @@
+# Native Linux Docker overlay: the base Compose file mounts host paths through
+# Docker Desktop/WSL2 UNC sources. On Linux use POSIX sources instead.
+#
+#   HACKBOT_HOST_HOME=/home/<you>   (edit .env)
+#   ./scripts/compose.sh -f deploy/docker-compose.linux.yml up -d --build
+#
+# The host must have opencode at $HACKBOT_HOST_HOME/.opencode/bin/opencode and
+# the optional skills/tools/templates below; the app itself works without them.
+services:
+  hackbot:
+    volumes:
+      - ${HACKBOT_HOST_HOME:-/home/kali}/.opencode/bin/opencode:/usr/local/bin/opencode:ro
+      - ${HACKBOT_HOST_HOME:-/home/kali}/.config/opencode:/home/hackbot/.config/opencode
+      - ${HACKBOT_HOST_HOME:-/home/kali}/.agents/skills:/skills:ro
+      - ${HACKBOT_HOST_HOME:-/home/kali}/go/bin:/opt/hackbot-tools:ro
+      - ${HACKBOT_HOST_HOME:-/home/kali}/nuclei-templates:/home/hackbot/nuclei-templates:ro

@@ -1,3 +1,22 @@
+## 2.3.3 — 2026-12-11
+
+- Removed third-party branding assets; restored the built-in Hackbot brand mark in the header, login card, and favicon.
+
+## 2.3.2 — 2026-12-09
+
+Budget zero semantics.
+
+- **Zero budget now means unlimited**, not "use the server default". Omitted fields still use `HACKBOT_DEFAULT_TASK_BUDGET_TOKENS`/`_TURNS`; explicit `0` is persisted and the orchestrator enforces only positive budgets. Task create/update UI labels say "0 = unlimited".
+
+## 2.3.1 — 2026-12-09
+
+Approval modes + Coverage Matrix fixes.
+
+- **Three approval modes**: `manual` (explicit rules/internal tools only), `semi` (safe tools auto; risky tools and opaque shell need a human) and `auto` (everything, including opaque `run_command` and destructive tools, auto-approves; scope gate still enforced). Existing `manual` tasks migrate to `semi`; task approval mode can be changed with `PATCH /api/tasks/{id}` and from the task detail UI. Migration 0023.
+- **Coverage Matrix auto-updates**: every HTTP/browser evidence row creates the endpoint; findings mark their endpoint × vulnerability class × principal as `tested_vulnerable`; explicit `coverage: {vulnerability_class,result}` on evidence records clean/inconclusive tests from the HTTP tool. Findings now persist endpoint/method/path/param/class. The matrix includes the unauthenticated identity (NULL principal tests now count), refreshes every 5s, and has a principal filter.
+- Worker prompts and `hackbot_http_request` accept `vulnerability_class` + `coverage_result=tested_clean|inconclusive`.
+- Fixed NULL `principals.token_storage_key` scanning that could 500 principal lists.
+
 ## 2.3.0 — 2026-12-09
 
 Phase 9 release: out-of-band callbacks, report-grade findings, HAR UI, and operational hardening.

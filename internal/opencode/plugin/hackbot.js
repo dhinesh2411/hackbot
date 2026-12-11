@@ -240,6 +240,9 @@ async function httpRequest(input, context) {
   if (autoLogin && ctx.principalID && isSessionExpired(contextSessionMeta(ctx))) {
     ctx = await performPrincipalLoginFor(ctx.principalID, { activate: ctx.active })
   }
+  const coverage = input.vulnerability_class && input.coverage_result
+    ? { vulnerability_class: String(input.vulnerability_class), result: String(input.coverage_result) }
+    : null
   const headers = requestHeaders(input.headers, ctx)
   let body = input.body
   if (body !== undefined && body !== null && typeof body !== "string") {
@@ -265,6 +268,8 @@ async function httpRequest(input, context) {
     method, url, headers,
     body: form === null ? body : undefined,
     multipart: multipartMeta || undefined,
+    vulnerability_class: coverage ? coverage.vulnerability_class : undefined,
+    coverage_result: coverage ? coverage.result : undefined,
     principal_id: ctx.principalID || null,
   })
   const ab = abortableSignal(context)
@@ -315,6 +320,7 @@ async function httpRequest(input, context) {
       url,
       status_code: chosen.res.status,
       source: "tool",
+      coverage: coverage || undefined,
       principal_id: ctx.principalID || null,
     })
     const out = {
@@ -1019,7 +1025,7 @@ export default Plugin.define({
     await ctx.tool.transform((editor) => {
       if (!DISABLE_HTTP_SHELL) editor.add({
         name: "hackbot_http_request",
-        description: "Perform an HTTP request through the Hackbot scope/approval gate. Returns {status,headers,body,evidence_id}. Use this for ALL HTTP traffic; include evidence_id when recording a finding. Supports multipart/form-data via {multipart:{fields,files:[{field,filename,content_b64,content_type}]}} (max 5 MiB total).",
+        description: "Perform an HTTP request through the Hackbot scope/approval gate. Returns {status,headers,body,evidence_id}. Use this for ALL HTTP traffic; include evidence_id when recording a finding. Supports multipart/form-data via {multipart:{fields,files:[{field,filename,content_b64,content_type}]}} (max 5 MiB total). After testing a vulnerability class clean, pass vulnerability_class + coverage_result=tested_clean so the Coverage Matrix updates.",
         input: {
           type: "object",
           properties: {
@@ -1048,6 +1054,8 @@ export default Plugin.define({
               },
               additionalProperties: false,
             },
+            vulnerability_class: { type: "string" },
+            coverage_result: { type: "string", enum: ["tested_clean", "tested_vulnerable", "inconclusive"] },
             auto_login: { type: "boolean" },
             retry_on_auth: { type: "boolean" },
             principal_id: { type: "string" },

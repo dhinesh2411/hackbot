@@ -39,20 +39,25 @@ type findingCreateRequest struct {
 }
 
 type findingUpdateRequest struct {
-	Title         *string          `json:"title"`
-	Severity      *string          `json:"severity"`
-	PoC           *json.RawMessage `json:"poc"`
-	EvidenceID    *uuid.UUID       `json:"evidence_id"`
-	Status        *string          `json:"status"`
-	TechniqueIDs  *json.RawMessage `json:"technique_ids"`
-	IncidentNotes *string          `json:"incident_notes"`
-	Detected      *string          `json:"detected"`
-	AssignedTo    *string          `json:"assigned_to"`
-	CVSSVector    *string          `json:"cvss_vector"`
-	CVSSScore     *float64         `json:"cvss_score"`
-	VRT           *string          `json:"vrt"`
-	CWE           *string          `json:"cwe"`
-	Remediation   *string          `json:"remediation"`
+	Title              *string          `json:"title"`
+	Severity           *string          `json:"severity"`
+	PoC                *json.RawMessage `json:"poc"`
+	EvidenceID         *uuid.UUID       `json:"evidence_id"`
+	Status             *string          `json:"status"`
+	TechniqueIDs       *json.RawMessage `json:"technique_ids"`
+	IncidentNotes      *string          `json:"incident_notes"`
+	Detected           *string          `json:"detected"`
+	AssignedTo         *string          `json:"assigned_to"`
+	CVSSVector         *string          `json:"cvss_vector"`
+	CVSSScore          *float64         `json:"cvss_score"`
+	VRT                *string          `json:"vrt"`
+	CWE                *string          `json:"cwe"`
+	Remediation        *string          `json:"remediation"`
+	Endpoint           *string          `json:"endpoint"`
+	Method             *string          `json:"method"`
+	Path               *string          `json:"path"`
+	Param              *string          `json:"param"`
+	VulnerabilityClass *string          `json:"vulnerability_class"`
 }
 
 func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +149,9 @@ func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
 	if fpClass == "" {
 		fpClass = inferVulnClass(req.Title)
 	}
+	if canon := canonicalVulnClass(fpClass); canon != "" {
+		fpClass = canon
+	}
 	if fpEndpoint != "" && fpPath != "" && fpClass != "" {
 		fingerprint = fingerprintFor(fpEndpoint, fpMethod, fpPath, req.Param, fpClass)
 		if existing, err := s.store.FindingsByFingerprint(r.Context(), fingerprint); err == nil && existing != nil {
@@ -152,6 +160,7 @@ func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
 			if merr == nil {
 				existing = merged
 			}
+			s.autoCoverageFromFinding(r.Context(), req.TaskID, fpEndpoint, fpMethod, fpPath, fpClass, existing.PrincipalID, req.EvidenceID)
 			writeJSON(w, http.StatusOK, existing)
 			return
 		}
@@ -168,6 +177,7 @@ func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
 		TechniqueIDs: req.TechniqueIDs, IncidentNotes: req.IncidentNotes,
 		Detected: req.Detected, AssignedTo: strings.TrimSpace(req.AssignedTo),
 		CVSSVector: req.CVSSVector, CVSSScore: req.CVSSScore, VRT: req.VRT, CWE: req.CWE, Remediation: req.Remediation,
+		Endpoint: fpEndpoint, Method: fpMethod, Path: fpPath, Param: req.Param, VulnerabilityClass: fpClass,
 	})
 	if err != nil {
 		s.storeErr(w, err, "finding")
@@ -177,7 +187,8 @@ func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
 		_ = s.store.SetFindingFingerprint(r.Context(), f.ID, fingerprint)
 		f.Fingerprint = fingerprint
 	}
-	f.Endpoint, f.Method, f.Path = fpEndpoint, fpMethod, fpPath
+	f.Endpoint, f.Method, f.Path, f.Param, f.VulnerabilityClass = fpEndpoint, fpMethod, fpPath, req.Param, fpClass
+	s.autoCoverageFromFinding(r.Context(), req.TaskID, fpEndpoint, fpMethod, fpPath, fpClass, principalID, req.EvidenceID)
 	if fingerprint != "" {
 		_ = s.store.AddFindingContribution(r.Context(), f.ID, req.ToolCallID, req.SessionID, "tool")
 	}
@@ -255,7 +266,8 @@ func (s *Server) updateFinding(w http.ResponseWriter, r *http.Request) {
 	if req.Title == nil && req.Severity == nil && req.PoC == nil && req.EvidenceID == nil &&
 		req.Status == nil && req.TechniqueIDs == nil && req.IncidentNotes == nil &&
 		req.Detected == nil && req.AssignedTo == nil && req.CVSSVector == nil &&
-		req.CVSSScore == nil && req.VRT == nil && req.CWE == nil && req.Remediation == nil {
+		req.CVSSScore == nil && req.VRT == nil && req.CWE == nil && req.Remediation == nil &&
+		req.Endpoint == nil && req.Method == nil && req.Path == nil && req.Param == nil && req.VulnerabilityClass == nil {
 		writeValidation(w, "provide at least one field")
 		return
 	}
@@ -263,7 +275,8 @@ func (s *Server) updateFinding(w http.ResponseWriter, r *http.Request) {
 	if role == "dfir" {
 		if req.Title != nil || req.Severity != nil || req.PoC != nil || req.EvidenceID != nil ||
 			req.Status != nil || req.TechniqueIDs != nil || req.Detected != nil || req.AssignedTo != nil ||
-			req.CVSSVector != nil || req.CVSSScore != nil || req.VRT != nil || req.CWE != nil || req.Remediation != nil {
+			req.CVSSVector != nil || req.CVSSScore != nil || req.VRT != nil || req.CWE != nil || req.Remediation != nil ||
+			req.Endpoint != nil || req.Method != nil || req.Path != nil || req.Param != nil || req.VulnerabilityClass != nil {
 			writeErr(w, http.StatusForbidden, "forbidden", "dfir may only edit incident_notes", nil)
 			return
 		}
@@ -271,7 +284,8 @@ func (s *Server) updateFinding(w http.ResponseWriter, r *http.Request) {
 	if role == "blue" {
 		if req.Title != nil || req.Severity != nil || req.PoC != nil || req.EvidenceID != nil ||
 			req.Status != nil || req.TechniqueIDs != nil || req.IncidentNotes != nil || req.AssignedTo != nil ||
-			req.CVSSVector != nil || req.CVSSScore != nil || req.VRT != nil || req.CWE != nil || req.Remediation != nil {
+			req.CVSSVector != nil || req.CVSSScore != nil || req.VRT != nil || req.CWE != nil || req.Remediation != nil ||
+			req.Endpoint != nil || req.Method != nil || req.Path != nil || req.Param != nil || req.VulnerabilityClass != nil {
 			writeErr(w, http.StatusForbidden, "forbidden", "blue may only set detected", nil)
 			return
 		}
@@ -279,7 +293,8 @@ func (s *Server) updateFinding(w http.ResponseWriter, r *http.Request) {
 	if role == "patch" {
 		if req.Title != nil || req.Severity != nil || req.PoC != nil || req.EvidenceID != nil ||
 			req.TechniqueIDs != nil || req.IncidentNotes != nil || req.Detected != nil ||
-			req.CVSSVector != nil || req.CVSSScore != nil || req.VRT != nil || req.CWE != nil || req.Remediation != nil {
+			req.CVSSVector != nil || req.CVSSScore != nil || req.VRT != nil || req.CWE != nil || req.Remediation != nil ||
+			req.Endpoint != nil || req.Method != nil || req.Path != nil || req.Param != nil || req.VulnerabilityClass != nil {
 			writeErr(w, http.StatusForbidden, "forbidden", "patch may only edit status and assigned_to", nil)
 			return
 		}
@@ -353,7 +368,10 @@ func (s *Server) updateFinding(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 	if !trimString(req.CVSSVector, 200, "cvss_vector") || !trimString(req.VRT, 120, "vrt") ||
-		!trimString(req.CWE, 40, "cwe") || !trimString(req.Remediation, 10000, "remediation") {
+		!trimString(req.CWE, 40, "cwe") || !trimString(req.Remediation, 10000, "remediation") ||
+		!trimString(req.Endpoint, 300, "endpoint") || !trimString(req.Method, 20, "method") ||
+		!trimString(req.Path, 2000, "path") || !trimString(req.Param, 200, "param") ||
+		!trimString(req.VulnerabilityClass, 60, "vulnerability_class") {
 		return
 	}
 	if req.CVSSScore != nil && (*req.CVSSScore < 0 || *req.CVSSScore > 10) {
@@ -365,10 +383,14 @@ func (s *Server) updateFinding(w http.ResponseWriter, r *http.Request) {
 		EvidenceID: req.EvidenceID, Status: req.Status, TechniqueIDs: req.TechniqueIDs,
 		IncidentNotes: req.IncidentNotes, Detected: req.Detected, AssignedTo: req.AssignedTo,
 		CVSSVector: req.CVSSVector, CVSSScore: req.CVSSScore, VRT: req.VRT, CWE: req.CWE, Remediation: req.Remediation,
+		Endpoint: req.Endpoint, Method: req.Method, Path: req.Path, Param: req.Param, VulnerabilityClass: req.VulnerabilityClass,
 	})
 	if err != nil {
 		s.storeErr(w, err, "finding")
 		return
+	}
+	if f.Endpoint != "" && f.Path != "" && f.VulnerabilityClass != "" {
+		s.autoCoverageFromFinding(r.Context(), f.TaskID, f.Endpoint, f.Method, f.Path, f.VulnerabilityClass, f.PrincipalID, f.EvidenceID)
 	}
 	writeJSON(w, http.StatusOK, f)
 }

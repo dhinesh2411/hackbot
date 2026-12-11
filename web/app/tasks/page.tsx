@@ -37,7 +37,7 @@ export default function TasksPage() {
   const [budgetTurns, setBudgetTurns] = useState(1000);
   const [maxWorkers, setMaxWorkers] = useState(2);
   const [campaignId, setCampaignId] = useState("");
-  const [approvalMode, setApprovalMode] = useState("manual");
+  const [approvalMode, setApprovalMode] = useState("semi");
   const [startNow, setStartNow] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -122,16 +122,17 @@ export default function TasksPage() {
                 </select>
               </Field>
               <Field label="Max concurrent workers"><input type="number" min={1} max={8} value={maxWorkers} onChange={e => setMaxWorkers(Number(e.target.value))} /></Field>
-              <Field label="Token budget (0 = server default; hard ceiling applies)"><input type="number" min={0} max={20000000} value={budgetTokens} onChange={e => setBudgetTokens(Number(e.target.value))} /></Field>
-              <Field label="Turn budget (0 = server default; hard ceiling applies)"><input type="number" min={0} max={5000} value={budgetTurns} onChange={e => setBudgetTurns(Number(e.target.value))} /></Field>
+              <Field label="Token budget (0 = unlimited; hard ceiling applies to positive values)"><input type="number" min={0} max={20000000} value={budgetTokens} onChange={e => setBudgetTokens(Number(e.target.value))} /></Field>
+              <Field label="Turn budget (0 = unlimited; hard ceiling applies to positive values)"><input type="number" min={0} max={5000} value={budgetTurns} onChange={e => setBudgetTurns(Number(e.target.value))} /></Field>
             </div>
             <div className="field">
               <span>Approval mode</span>
               <div className="segmented">
-                <button type="button" className={approvalMode === "manual" ? "active" : ""} onClick={() => setApprovalMode("manual")}>Manual approval</button>
-                <button type="button" className={approvalMode === "auto" ? "active" : ""} onClick={() => setApprovalMode("auto")}>Full automatic</button>
+                <button type="button" className={approvalMode === "manual" ? "active" : ""} onClick={() => setApprovalMode("manual")}>Manual</button>
+                <button type="button" className={approvalMode === "semi" ? "active" : ""} onClick={() => setApprovalMode("semi")}>Semi automatic</button>
+                <button type="button" className={approvalMode === "auto" ? "active" : ""} onClick={() => setApprovalMode("auto")}>Fully automatic</button>
               </div>
-              <small className="muted">{approvalMode === "manual" ? "Safe tools auto-approve; needs_approval/destructive pause for a human unless a rule matches." : "In-scope tool calls auto-approve with no approval pause. The scope gate is still enforced."}</small>
+              <small className="muted">{approvalMode === "manual" ? "Only explicit rules and internal tools auto-approve; every other tool waits for a human." : approvalMode === "semi" ? "Safe tools auto-approve; needs_approval/destructive tools and opaque shell commands wait for a human." : "Everything auto-approves, including shell commands and destructive tools. The scope gate is still enforced."}</small>
             </div>
             <label className="checkline"><input type="checkbox" checked={startNow} onChange={e => setStartNow(e.target.checked)} /> Start immediately after create</label>
             <div className="row"><Button type="submit" disabled={busy || !profileId || !scopePreview.data || scopePreview.data.empty}>{busy ? "Creating…" : "Create scan"}</Button><a className="btn btn-ghost" href="/llm-profiles">Manage profiles</a></div>
@@ -169,7 +170,7 @@ export default function TasksPage() {
                       <td style={{ maxWidth: 430 }}>
                         <a href={`/tasks/detail?id=${t.id}`}>{truncate(t.goal, 130)}</a>
                         <div className="muted mono small">{t.id.slice(0, 8)}</div>
-                        <div className="row" style={{ marginTop: 4 }}><Pill tone={t.approval_mode === "auto" ? "warn" : "muted"}>{t.approval_mode === "auto" ? "full auto" : "manual approval"}</Pill><span className="muted small">{(t.tool_ids || []).length} tool(s)</span></div>
+                        <div className="row" style={{ marginTop: 4 }}><Pill tone={t.approval_mode === "auto" ? "warn" : t.approval_mode === "semi" ? "info" : "muted"}>{t.approval_mode === "auto" ? "full auto" : t.approval_mode === "semi" ? "semi auto" : "manual"}</Pill><span className="muted small">{(t.tool_ids || []).length} tool(s)</span></div>
                         {t.error ? <div className="small" style={{ color: "var(--danger)" }}>{truncate(t.error, 140)}</div> : null}
                       </td>
                       <td><TaskLLMCell taskId={t.id} /></td>

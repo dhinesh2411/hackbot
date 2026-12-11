@@ -184,20 +184,34 @@ func (s *Server) gateToolCall(w http.ResponseWriter, r *http.Request) {
 		riskTier = risk
 	}
 	pendingReason := "no auto-approval rule matched; waiting for human decision"
-	if eval.Effect != approval.EffectDeny && opaqueRunCommand {
-		eval = approval.Result{Matched: true, Effect: approval.EffectRequireApproval, RuleName: "scope:opaque_run_command"}
-		pendingReason = "run_command has no extractable network target; human approval required because scope cannot be verified"
-	} else if eval.Effect != approval.EffectDeny {
-		switch {
-		case task.ApprovalMode == "auto":
+	if eval.Effect != approval.EffectDeny {
+		switch task.ApprovalMode {
+		case "auto":
+			// Fully automatic: even opaque run_command and destructive tools
+			// skip the approval prompt. The hard scope gate still runs above.
 			eval = approval.Result{Matched: true, Effect: approval.EffectAutoApprove, RuleName: "task:full_auto"}
-		case riskTier == "safe":
-			eval = approval.Result{Matched: true, Effect: approval.EffectAutoApprove, RuleName: "risk_tier:safe"}
-		case riskTier == "destructive":
-			eval = approval.Result{Matched: true, Effect: approval.EffectRequireApproval, RuleName: "risk_tier:destructive"}
-			pendingReason = "destructive tool requires human approval"
-		case riskTier == "needs_approval":
-			pendingReason = "tool risk tier needs_approval; waiting for human decision"
+		case "semi":
+			if opaqueRunCommand {
+				eval = approval.Result{Matched: true, Effect: approval.EffectRequireApproval, RuleName: "scope:opaque_run_command"}
+				pendingReason = "run_command has no extractable network target; human approval required because scope cannot be verified"
+				break
+			}
+			switch riskTier {
+			case "safe":
+				eval = approval.Result{Matched: true, Effect: approval.EffectAutoApprove, RuleName: "risk_tier:safe"}
+			case "destructive":
+				eval = approval.Result{Matched: true, Effect: approval.EffectRequireApproval, RuleName: "risk_tier:destructive"}
+				pendingReason = "destructive tool requires human approval"
+			case "needs_approval":
+				pendingReason = "tool risk tier needs_approval; waiting for human decision"
+			}
+		default: // manual
+			if opaqueRunCommand {
+				eval = approval.Result{Matched: true, Effect: approval.EffectRequireApproval, RuleName: "scope:opaque_run_command"}
+				pendingReason = "run_command has no extractable network target; human approval required because scope cannot be verified"
+			} else {
+				pendingReason = "manual approval mode; no auto-approval rule matched"
+			}
 		}
 	}
 

@@ -51,13 +51,13 @@ func (s *Store) CoverageMatrixSummary(ctx context.Context, engagementID uuid.UUI
 	if err != nil {
 		return CoverageMatrixSummary{}, err
 	}
-	plist := make([]matrixPrincipal, 0, len(principals))
+	plist := make([]matrixPrincipal, 0, len(principals)+1)
 	for _, p := range principals {
 		plist = append(plist, matrixPrincipal{ID: p.ID, Name: p.Name})
 	}
-	if len(plist) == 0 {
-		plist = []matrixPrincipal{{Name: "unauthenticated"}}
-	}
+	// Unauthenticated is always a matrix identity. Tests with a NULL
+	// principal_id (including rows whose principal was deleted) land here.
+	plist = append(plist, matrixPrincipal{ID: uuid.Nil, Name: "unauthenticated"})
 	tested := map[string]bool{}
 	for _, t := range tests {
 		if t.Result == "untested" || t.Result == "" {

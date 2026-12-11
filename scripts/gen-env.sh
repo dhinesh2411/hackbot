@@ -12,6 +12,7 @@ JWT="$(openssl rand -base64 48 | tr -d '\n')"
 ENC="$(openssl rand -base64 32 | tr -d '\n')"
 AUTH_PW="$(openssl rand -hex 12)"
 DB_PW="$(openssl rand -hex 16)"
+BROWSER_TOKEN="$(openssl rand -hex 20)"
 
 sed \
   -e "s|^HACKBOT_JWT_SECRET=.*|HACKBOT_JWT_SECRET=${JWT}|" \
@@ -19,6 +20,7 @@ sed \
   -e "s|^HACKBOT_AUTH_PASSWORD=.*|HACKBOT_AUTH_PASSWORD=${AUTH_PW}|" \
   -e "s|^HACKBOT_DATABASE_URL=.*|HACKBOT_DATABASE_URL=postgres://hackbot:${DB_PW}@127.0.0.1:5432/hackbot?sslmode=disable|" \
   -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=${DB_PW}|" \
+  -e "s|^HACKBOT_BROWSER_TOKEN=.*|HACKBOT_BROWSER_TOKEN=${BROWSER_TOKEN}|" \
   .env.example > .env
 chmod 600 .env
 

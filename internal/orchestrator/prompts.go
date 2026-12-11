@@ -28,6 +28,10 @@ and bind one returned evidence_id to a finding when it proves the result.
 Registry tool results (subfinder/httpx/katana/nuclei/etc.) are already captured in the tool
 result. Do NOT use hackbot_run_command to create files, save output, sort/parse output, or
 write results. Report discovered hosts/facts through hackbot_submit_worker_report.
+Coverage Matrix: findings with vulnerability_class mark that endpoint/class/principal as
+tested_vulnerable automatically. When you test a class and it is clean, pass
+vulnerability_class + coverage_result="tested_clean" to hackbot_http_request; use
+"inconclusive" when you cannot decide.
 Use hackbot_tool_subfinder for subdomain enumeration; run_command with no extractable network
 target (including shell heredocs, mkdir/cat, pipes and script files) requires human approval
 by design and can stall an auto task.
@@ -109,7 +113,10 @@ PROCEDURE
    get_network_requests); bind one returned evidence_id to the finding. Capture the
    evidence_id from each useful HTTP/browser response. For subdomain enumeration call
    hackbot_tool_subfinder with the apex domain. Tool results are already stored; do not
-   use run_command to save or parse them.
+   use run_command to save or parse them. When a vulnerability class was tested clean on
+   an endpoint, include vulnerability_class and coverage_result="tested_clean" on the
+   hackbot_http_request so the Coverage Matrix records the test; findings mark vulnerable
+   cells automatically.
 2. For each concrete vulnerability, call hackbot_record_finding with title, severity,
    a minimal PoC, and the evidence_id. High/critical findings without evidence are rejected.
 3. Call hackbot_submit_worker_report exactly once with:

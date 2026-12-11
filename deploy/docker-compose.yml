@@ -32,13 +32,17 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
       args:
-        VERSION: ${HACKBOT_VERSION:-2.3.0}
+        VERSION: ${HACKBOT_VERSION:-2.3.3}
     restart: unless-stopped
     # Hackbot is PID 1 and kills opencode process groups on task completion.
     # The orphaned grandchildren reparent to PID 1; without an init they stay
     # as zombies (<defunct>) for the life of the container. Docker's init
     # (tini) reaps them.
     init: true
+    # Linux Docker needs an explicit host alias for the host-side Playwright
+    # bridge; Docker Desktop resolves it automatically and accepts this too.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy

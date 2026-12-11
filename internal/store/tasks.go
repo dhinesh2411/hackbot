@@ -46,7 +46,7 @@ type CreateTaskParams struct {
 // CreateTask inserts the task and its role profiles atomically.
 func (s *Store) CreateTask(ctx context.Context, p CreateTaskParams) (*model.Task, error) {
 	if p.ApprovalMode == "" {
-		p.ApprovalMode = "manual"
+		p.ApprovalMode = "semi"
 	}
 	if len(p.ToolIDs) == 0 {
 		p.ToolIDs = json.RawMessage("[]")
@@ -204,6 +204,7 @@ type TaskUpdate struct {
 	CampaignID            *uuid.UUID
 	ClearCampaign         bool
 	IncidentNotes         *string
+	ApprovalMode          *string
 }
 
 // UpdateTask applies a partial update.
@@ -217,11 +218,12 @@ func (s *Store) UpdateTask(ctx context.Context, id uuid.UUID, u TaskUpdate) (*mo
 			max_workers = COALESCE($6, max_workers),
 			worker_rotation_enabled = COALESCE($7, worker_rotation_enabled),
 			campaign_id = CASE WHEN $9 THEN NULL ELSE COALESCE($8, campaign_id) END,
-			incident_notes = COALESCE($10, incident_notes)
+			incident_notes = COALESCE($10, incident_notes),
+			approval_mode = COALESCE($11, approval_mode)
 		WHERE id = $1
 		RETURNING `+taskColumns,
 		id, u.Goal, u.Status, u.BudgetTokens, u.BudgetTurns, u.MaxWorkers, u.WorkerRotationEnabled,
-		u.CampaignID, u.ClearCampaign, u.IncidentNotes)
+		u.CampaignID, u.ClearCampaign, u.IncidentNotes, u.ApprovalMode)
 	t, err := scanTask(row)
 	if err != nil {
 		return nil, err
