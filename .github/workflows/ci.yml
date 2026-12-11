@@ -176,6 +176,9 @@ jobs:
           image: hackbot:ci
           format: spdx-json
           output-file: hackbot.spdx.json
+          # The workflow already uploads the SBOM artifact; attaching to a
+          # GitHub Release needs contents:write and races release creation.
+          upload-release-assets: false
       - name: Image vulnerability scan
         uses: aquasecurity/trivy-action@v0.36.0
         with:
