@@ -102,6 +102,15 @@ func allowedForRole(role, method, path string) bool {
 		}
 		return role == "offense"
 	}
+	if strings.HasPrefix(path, "/api/red-team/arsenal") || path == "/api/red-team/templates" {
+		return (role == "offense" || role == "dfir") && method == http.MethodGet
+	}
+	if strings.HasPrefix(path, "/api/red-team-activities") {
+		if method == http.MethodGet {
+			return role == "offense" || role == "dfir"
+		}
+		return role == "offense"
+	}
 	if strings.HasPrefix(path, "/api/campaigns") {
 		if role == "dfir" {
 			return method == http.MethodGet

@@ -36,6 +36,10 @@ func TestApprovalModes(t *testing.T) {
 	manualTask, manualSess := makeTaskMode(t, e, eng, "manual")
 	gateCall(t, e, manualTask, manualSess, "hackbot_tool_httpx", map[string]any{"target": "https://app.example.com"}, http.StatusAccepted)
 	gateCall(t, e, manualTask, manualSess, "hackbot_list_findings", map[string]any{}, http.StatusOK)
+	arsenalRule := gateCall(t, e, manualTask, manualSess, "hackbot_redteam_arsenal", map[string]any{"query": "nmap"}, http.StatusOK)
+	if str(arsenalRule["decision"]) != "auto_approved" {
+		t.Fatalf("manual arsenal lookup = %v", arsenalRule)
+	}
 	call := gateCall(t, e, manualTask, manualSess, "hackbot_run_command", map[string]any{"command": "true"}, http.StatusAccepted)
 	if str(call["decision"]) != "pending" {
 		t.Fatalf("manual run_command = %v", call)
@@ -64,5 +68,25 @@ func TestApprovalModes(t *testing.T) {
 	}, http.StatusForbidden)
 	if str(obj(denied["error"])["code"]) != "scope_denied" {
 		t.Fatalf("auto mode scope denial = %v", denied)
+	}
+
+	// Full auto bypasses explicit approval-rule denials; semi/human honour them.
+	e.expect(http.MethodPost, "/api/approval-rules", map[string]any{
+		"name": "deny-httpx", "priority": 1, "match_type": "string",
+		"pattern": "app.example.com", "tool_pattern": "hackbot_tool_httpx",
+		"effect": "deny", "engagement_id": eng,
+	}, http.StatusCreated)
+	ruleAutoTask, ruleAutoSess := makeTaskMode(t, e, eng, "auto")
+	auto2 := gateCall(t, e, ruleAutoTask, ruleAutoSess, "hackbot_tool_httpx", map[string]any{"target": "https://app.example.com"}, http.StatusOK)
+	if str(auto2["decision"]) != "auto_approved" {
+		t.Fatalf("auto mode should bypass deny rule: %v", auto2)
+	}
+	ruleSemiTask, ruleSemiSess := makeTaskMode(t, e, eng, "semi")
+	ruleDenied := e.expect(http.MethodPost, "/api/tasks/"+ruleSemiTask+"/tool-calls", map[string]any{
+		"session_id": ruleSemiSess, "tool_name": "hackbot_tool_httpx",
+		"input": map[string]any{"target": "https://app.example.com"},
+	}, http.StatusForbidden)
+	if str(obj(ruleDenied["error"])["code"]) != "rule_denied" {
+		t.Fatalf("semi mode deny rule = %v", ruleDenied)
 	}
 }

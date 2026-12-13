@@ -46,9 +46,13 @@ not feasible for this urgent release). A `hackbot_run_command` is opaque when:
   redirections or substitutions (not a single simple command); or
 - it directly invokes a script file extension.
 
-Opaque commands are forced to `require_approval` before the task full-auto,
-risk-tier or broad auto-approve branches. Parsed simple commands with an
-in-scope target retain normal behavior.
+At the time of Phase 8a, opaque commands were forced to `require_approval`
+before the task full-auto, risk-tier or broad auto-approve branches. **Current
+behavior (2.3.8):** Human/Semi-human keep this protection; Full auto bypasses
+every approval branch, including opaque commands and deny rules, by design for
+competition mode. The scope gate remains the hard boundary for parseable
+network targets. Parsed simple commands with an in-scope target retain normal
+behavior in every mode.
 
 ### Verified after the fix
 - `python3 poc.py` → **HTTP 202 pending**, tool call `pending_approval`, not

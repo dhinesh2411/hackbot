@@ -58,7 +58,7 @@ func TestPluginHasNoUngatedToolHandlers(t *testing.T) {
 		}
 		seg := s[i:end]
 		if strings.Contains(seg, "execute:") && !strings.Contains(seg, "gate(") {
-			allowed := []string{"execute: httpRequest", "execute: runCommand", "execute: browserTool", "execute: recordFinding", "execute: runRegistryTool", "execute: hackbotLogin", "execute: hackbotAs", "execute: submitIntents", "execute: submitWorkerReport"}
+			allowed := []string{"execute: httpRequest", "execute: runCommand", "execute: browserTool", "execute: recordFinding", "execute: runRegistryTool", "execute: hackbotLogin", "execute: hackbotAs", "execute: submitIntents", "execute: submitWorkerReport", "execute: redTeamArsenal", "execute: redTeamPlaybook"}
 			ok := false
 			for _, a := range allowed {
 				if strings.Contains(seg, a) {

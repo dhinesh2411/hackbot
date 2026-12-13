@@ -20,7 +20,7 @@ import (
 	"github.com/dhinesh2411/hackbot/internal/store"
 )
 
-var vulnClasses = []string{"IDOR", "BFLA", "SQLi", "XSS", "SSRF", "business_logic", "auth_bypass", "injection_other"}
+var vulnClasses = model.VulnerabilityClasses
 
 type endpointImportRequest struct {
 	Source  string            `json:"source"`
@@ -221,6 +221,11 @@ func (s *Server) coverageMatrix(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	eng, err := s.store.GetEngagement(r.Context(), id)
+	if err != nil {
+		s.storeErr(w, err, "engagement")
+		return
+	}
 	eps, err := s.store.ListEndpoints(r.Context(), id)
 	if err != nil {
 		s.storeErr(w, err, "endpoints")
@@ -236,7 +241,112 @@ func (s *Server) coverageMatrix(w http.ResponseWriter, r *http.Request) {
 		s.storeErr(w, err, "principals")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"endpoints": eps, "tests": tests, "principals": prs, "classes": vulnClasses})
+	writeJSON(w, http.StatusOK, map[string]any{"endpoints": eps, "tests": tests, "principals": prs,
+		"classes": model.CoverageClasses(eng.CoverageProfile), "coverage_profile": eng.CoverageProfile})
+}
+
+// triageCoverage marks clearly non-applicable matrix cells inconclusive so the
+// planner and workers focus on tests that can actually apply. It never
+// overwrites an existing test and never claims a class is clean.
+func (s *Server) triageCoverage(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUIDParam(w, r, "id")
+	if !ok {
+		return
+	}
+	eng, err := s.store.GetEngagement(r.Context(), id)
+	if err != nil {
+		s.storeErr(w, err, "engagement")
+		return
+	}
+	res, err := s.triageEngagementCoverage(r.Context(), eng)
+	if err != nil {
+		s.storeErr(w, err, "coverage triage")
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// triageEngagementCoverage marks clearly non-applicable matrix cells
+// inconclusive. It never overwrites an existing test and never claims a class
+// is clean.
+func (s *Server) triageEngagementCoverage(ctx context.Context, eng *model.Engagement) (map[string]any, error) {
+	eps, err := s.store.ListEndpoints(ctx, eng.ID)
+	if err != nil {
+		return nil, err
+	}
+	prs, err := s.store.ListPrincipals(ctx, eng.ID)
+	if err != nil {
+		return nil, err
+	}
+	classes := model.CoverageClasses(eng.CoverageProfile)
+	stateful := map[string]bool{
+		"file_upload": true, "arbitrary_file_write": true, "command_injection": true,
+		"XXE": true, "CSRF": true, "race_condition": true, "mass_assignment": true,
+		"business_logic": true,
+	}
+	paramClasses := map[string]bool{
+		"SQLi": true, "XSS": true, "SSRF": true, "path_traversal": true,
+		"open_redirect": true, "SSTI": true, "NoSQLi": true, "LDAP_injection": true,
+		"command_injection": true, "injection_other": true,
+	}
+	principals := make([]*uuid.UUID, 0, len(prs)+1)
+	for i := range prs {
+		principals = append(principals, &prs[i].ID)
+	}
+	principals = append(principals, nil) // unauthenticated
+	rows := []store.TriageTest{}
+	for _, ep := range eps {
+		method := strings.ToUpper(strings.TrimSpace(ep.Method))
+		var params []any
+		_ = json.Unmarshal(ep.Params, &params)
+		hasParams := len(params) > 0
+		for _, class := range classes {
+			nonApplicable := false
+			switch method {
+			case "GET", "HEAD", "OPTIONS":
+				if stateful[class] {
+					nonApplicable = true
+				}
+				if !hasParams && paramClasses[class] {
+					nonApplicable = true
+				}
+			}
+			if !nonApplicable {
+				continue
+			}
+			for _, pid := range principals {
+				rows = append(rows, store.TriageTest{EndpointID: ep.ID, Class: class, PrincipalID: pid})
+			}
+		}
+	}
+	inserted, err := s.store.BulkTriageEndpointTests(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"engagement_id": eng.ID, "coverage_profile": eng.CoverageProfile,
+		"classes": classes, "endpoints": len(eps), "principals": len(principals),
+		"candidates": len(rows), "inserted": inserted,
+		"message": "non-applicable cells marked inconclusive; existing tests preserved",
+	}, nil
+}
+
+// rawBodyBytes returns the exact request body bytes from stored evidence.
+// Strings are sent as-is (not JSON-quoted); structured bodies are JSON encoded.
+func rawBodyBytes(raw json.RawMessage) []byte {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return []byte(s)
+	}
+	var v any
+	if json.Unmarshal(raw, &v) == nil {
+		b, _ := json.Marshal(v)
+		return b
+	}
+	return []byte(raw)
 }
 
 type verifyFindingRequest struct {
@@ -361,12 +471,17 @@ func (s *Server) verifyFinding(w http.ResponseWriter, r *http.Request) {
 		origStatus = er.Status
 	}
 	var origResp struct {
-		Status int    `json:"status"`
-		Body   string `json:"body"`
+		Status  int               `json:"status"`
+		Body    string            `json:"body"`
+		Headers map[string]string `json:"headers"`
 	}
 	_ = json.Unmarshal(ev.Response, &origResp)
 	origBody := []byte(origResp.Body)
-	origNorm := hashNormalized(origStatus, origBody, contentTypeOf(requestHeaders(sr.Headers)))
+	origCT := contentTypeOf(origResp.Headers)
+	if origCT == "" {
+		origCT = contentTypeOf(requestHeaders(sr.Headers))
+	}
+	origNorm := hashNormalized(origStatus, origBody, origCT)
 	origRaw := sha256Hex(origBody)
 
 	token, err := s.ServiceToken()
@@ -440,42 +555,55 @@ func (s *Server) verifyFinding(w http.ResponseWriter, r *http.Request) {
 			_ = s.store.FinishSession(r.Context(), sess.ID, "failed", "gate "+decision)
 			continue
 		}
-		var rdr io.Reader
-		if body := rawBodyValue(sr.Body); body != nil {
-			b, _ := json.Marshal(body)
-			rdr = bytes.NewReader(b)
-		}
-		httpReq, err := http.NewRequestWithContext(r.Context(), strings.ToUpper(sr.Method), sr.URL, rdr)
-		if err != nil {
-			attempts = append(attempts, map[string]any{"attempt": i + 1, "session_id": sess.ID, "tool_call_id": toolCallID, "decision": decision, "error": err.Error()})
-			continue
-		}
-		for k, v := range headers {
-			if !strings.EqualFold(k, "host") {
-				httpReq.Header.Set(k, v)
-			}
-		}
+		bodyBytes := rawBodyBytes(sr.Body)
 		start := time.Now()
-		client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		resp, err := client.Do(httpReq)
-		if err != nil {
-			attempts = append(attempts, map[string]any{"attempt": i + 1, "session_id": sess.ID, "tool_call_id": toolCallID, "decision": decision, "error": err.Error(), "target_principal": targetSessionLabel})
-			verifierSessions[len(verifierSessions)-1].done = true
-			_ = s.store.FinishSession(r.Context(), sess.ID, "failed", err.Error())
-			continue
+		var respStatus int
+		var respHeader http.Header
+		var respBody []byte
+		transport := "http"
+		httpReq, reqErr := http.NewRequestWithContext(r.Context(), strings.ToUpper(sr.Method), sr.URL, bytes.NewReader(bodyBytes))
+		if reqErr != nil {
+			// net/url rejects deliberately malformed escapes such as the
+			// double-encoded traversal path used by CVE-2021-41773. Send the
+			// exact request target over raw HTTP instead.
+			rawResp, rerr := rawHTTPDo(r.Context(), strings.ToUpper(sr.Method), sr.URL, headers, bodyBytes)
+			if rerr != nil {
+				attempts = append(attempts, map[string]any{"attempt": i + 1, "session_id": sess.ID, "tool_call_id": toolCallID, "decision": decision, "error": "raw http: " + rerr.Error(), "target_principal": targetSessionLabel})
+				verifierSessions[len(verifierSessions)-1].done = true
+				_ = s.store.FinishSession(r.Context(), sess.ID, "failed", rerr.Error())
+				continue
+			}
+			respStatus, respHeader, respBody = rawResp.Status, rawResp.Header, rawResp.Body
+			transport = "raw"
+		} else {
+			for k, v := range headers {
+				if !strings.EqualFold(k, "host") {
+					httpReq.Header.Set(k, v)
+				}
+			}
+			client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			resp, derr := client.Do(httpReq)
+			if derr != nil {
+				attempts = append(attempts, map[string]any{"attempt": i + 1, "session_id": sess.ID, "tool_call_id": toolCallID, "decision": decision, "error": derr.Error(), "target_principal": targetSessionLabel})
+				verifierSessions[len(verifierSessions)-1].done = true
+				_ = s.store.FinishSession(r.Context(), sess.ID, "failed", derr.Error())
+				continue
+			}
+			respBody, _ = io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+			resp.Body.Close()
+			respStatus, respHeader = resp.StatusCode, resp.Header
 		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
-		resp.Body.Close()
-		norm := hashNormalized(resp.StatusCode, body, resp.Header.Get("Content-Type"))
+		body := respBody
+		norm := hashNormalized(respStatus, body, respHeader.Get("Content-Type"))
 		rawHash := sha256Hex(body)
 		sim := bodySimilarity(origBody, body)
 		attempt := map[string]any{"attempt": i + 1, "session_id": sess.ID, "tool_call_id": toolCallID, "decision": decision,
-			"status": resp.StatusCode, "raw_sha256": rawHash, "normalized_sha256": norm, "body_length": len(body),
+			"status": respStatus, "raw_sha256": rawHash, "normalized_sha256": norm, "body_length": len(body),
 			"similarity": sim, "target_principal_id": target, "target_principal": targetSessionLabel,
-			"evidence_id": nil, "latency_ms": time.Since(start).Milliseconds()}
+			"transport": transport, "evidence_id": nil, "latency_ms": time.Since(start).Milliseconds()}
 		reqPayload, _ := json.Marshal(map[string]any{"method": sr.Method, "url": sr.URL, "headers": headers, "body": rawBodyValue(sr.Body)})
-		respPayload, _ := json.Marshal(map[string]any{"status": resp.StatusCode, "body": string(body)})
-		sc := resp.StatusCode
+		respPayload, _ := json.Marshal(map[string]any{"status": respStatus, "body": string(body)})
+		sc := respStatus
 		verEv, _ := s.store.CreateEvidence(r.Context(), store.CreateEvidenceParams{TaskID: &f.TaskID, PrincipalID: target, Request: reqPayload, Response: respPayload, Method: sr.Method, URL: sr.URL, StatusCode: &sc, Source: "tool"})
 		attempt["evidence_id"] = verEv.ID
 		attempts = append(attempts, attempt)
@@ -485,7 +613,7 @@ func (s *Server) verifyFinding(w http.ResponseWriter, r *http.Request) {
 		case "exact":
 			okMatch = string(rawHash) == string(origRaw)
 		case "status":
-			okMatch = resp.StatusCode == origStatus
+			okMatch = respStatus == origStatus
 		default:
 			okMatch = string(norm) == string(origNorm)
 		}
@@ -493,9 +621,9 @@ func (s *Server) verifyFinding(w http.ResponseWriter, r *http.Request) {
 		// principal override, the selected matcher mode is authoritative.
 		if vr.PrincipalID != nil {
 			if expect == "different" {
-				okMatch = !(resp.StatusCode == origStatus && string(norm) == string(origNorm) && sim >= 0.98)
+				okMatch = !(respStatus == origStatus && string(norm) == string(origNorm) && sim >= 0.98)
 			} else {
-				okMatch = resp.StatusCode == origStatus && string(norm) == string(origNorm)
+				okMatch = respStatus == origStatus && string(norm) == string(origNorm)
 			}
 		}
 		if okMatch {

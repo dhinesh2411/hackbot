@@ -195,4 +195,15 @@ Phase-3 acceptance results and screenshots are in
 
 ## Phase 8c
 
-Workers additionally receive gated `hackbot_endpoint_import`, `hackbot_verify_finding`, the read-only `hackbot_list_findings` (task finding UUIDs/statuses for verification), `hackbot_oob` (HTTP callbacks) and `hackbot_h1_search` (disclosed-report duplicate pre-check). Every call uses `gate()`/`finish()`; planners/reporters do not receive write/verify tools. `hackbot_record_finding` includes endpoint/method/path/param/vulnerability_class and always sends tool_call/session IDs. Registry httpx/katana/nuclei JSONL output is imported after successful runs without failing the tool on ingest errors.
+Tasks linked to a red-team activity receive the activity objective, ROE and
+phase/ATT&CK/tool plan in their session prompt; findings and nodes should be
+tagged with the technique being executed. Workers can search the bundled
+red-team arsenal with `hackbot_redteam_arsenal` and fetch an authorized runbook
+with `hackbot_redteam_playbook`; both are read-only internal tools. In Human and Semi-human modes a task
+cannot start until its activity is active. In Full auto mode a linked
+draft/approved/paused activity is promoted to active automatically (with a
+system authorization reference and a default phase plan if missing); scope is
+still enforced by the gate. A task role can also carry a saved custom agent (`task_agents`): its prompt is
+appended, its tool IDs are intersected with the task tool snapshot, and its
+skills are added at session start. The task approval mode and scope gate still
+control every call. Workers additionally receive gated `hackbot_endpoint_import`, `hackbot_verify_finding`, the read-only `hackbot_list_findings` (task finding UUIDs/statuses for verification), `hackbot_oob` (HTTP callbacks) and `hackbot_h1_search` (disclosed-report duplicate pre-check). Every call uses `gate()`/`finish()`; planners/reporters do not receive write/verify tools. `hackbot_record_finding` includes endpoint/method/path/param/vulnerability_class and always sends tool_call/session IDs. Registry httpx/katana/nuclei JSONL output is imported after successful runs without failing the tool on ingest errors.

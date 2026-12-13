@@ -5,17 +5,20 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/dhinesh2411/hackbot/internal/model"
 	"github.com/dhinesh2411/hackbot/internal/scope"
 )
 
 type engagementCreateRequest struct {
-	Name       string          `json:"name"`
-	ScopeRules json.RawMessage `json:"scope_rules"`
+	Name            string          `json:"name"`
+	ScopeRules      json.RawMessage `json:"scope_rules"`
+	CoverageProfile string          `json:"coverage_profile"`
 }
 
 type engagementUpdateRequest struct {
-	Name       *string          `json:"name"`
-	ScopeRules *json.RawMessage `json:"scope_rules"`
+	Name            *string          `json:"name"`
+	ScopeRules      *json.RawMessage `json:"scope_rules"`
+	CoverageProfile *string          `json:"coverage_profile"`
 }
 
 func (s *Server) createEngagement(w http.ResponseWriter, r *http.Request) {
@@ -32,7 +35,14 @@ func (s *Server) createEngagement(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, "scope_rules: "+err.Error())
 		return
 	}
-	e, err := s.store.CreateEngagement(r.Context(), name, req.ScopeRules)
+	if req.CoverageProfile == "" {
+		req.CoverageProfile = "standard"
+	}
+	if !model.Contains(model.CoverageProfiles, req.CoverageProfile) {
+		writeValidation(w, "coverage_profile must be quick, standard or deep")
+		return
+	}
+	e, err := s.store.CreateEngagement(r.Context(), name, req.ScopeRules, req.CoverageProfile)
 	if err != nil {
 		s.storeErr(w, err, "engagement")
 		return
@@ -75,8 +85,8 @@ func (s *Server) updateEngagement(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if req.Name == nil && req.ScopeRules == nil {
-		writeValidation(w, "provide name and/or scope_rules")
+	if req.Name == nil && req.ScopeRules == nil && req.CoverageProfile == nil {
+		writeValidation(w, "provide name, scope_rules and/or coverage_profile")
 		return
 	}
 	if req.Name != nil {
@@ -93,7 +103,15 @@ func (s *Server) updateEngagement(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	e, err := s.store.UpdateEngagement(r.Context(), id, req.Name, req.ScopeRules)
+	if req.CoverageProfile != nil {
+		p := strings.ToLower(strings.TrimSpace(*req.CoverageProfile))
+		if !model.Contains(model.CoverageProfiles, p) {
+			writeValidation(w, "coverage_profile must be quick, standard or deep")
+			return
+		}
+		req.CoverageProfile = &p
+	}
+	e, err := s.store.UpdateEngagement(r.Context(), id, req.Name, req.ScopeRules, req.CoverageProfile)
 	if err != nil {
 		s.storeErr(w, err, "engagement")
 		return

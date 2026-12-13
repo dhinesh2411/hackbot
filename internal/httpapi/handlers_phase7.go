@@ -304,6 +304,56 @@ func normalizeAgentDefinition(req *agentDefinitionRequest) {
 	}
 }
 
+// validateAgentReferences ensures a saved agent only references tool, skill and
+// profile IDs that exist. The builder draft is untrusted until a human saves it.
+func (s *Server) validateAgentReferences(ctx context.Context, req agentDefinitionRequest) error {
+	tools := store.ParseToolIDs(req.ToolIDs)
+	for _, id := range tools {
+		if id == uuid.Nil {
+			return fmt.Errorf("tool_ids contains an invalid id")
+		}
+	}
+	if len(tools) > 0 {
+		defs, err := s.store.ListToolDefinitionsByIDs(ctx, tools)
+		if err != nil {
+			return err
+		}
+		if len(defs) != len(uniqueUUIDs(tools)) {
+			return fmt.Errorf("tool_ids contains an unknown tool")
+		}
+	}
+	skills := store.ParseToolIDs(req.SkillIDs)
+	for _, id := range skills {
+		if id == uuid.Nil {
+			return fmt.Errorf("skill_ids contains an invalid id")
+		}
+	}
+	for _, id := range uniqueUUIDs(skills) {
+		if _, err := s.store.GetSkill(ctx, id); err != nil {
+			return fmt.Errorf("skill_ids contains an unknown skill")
+		}
+	}
+	if req.LLMProfileID != nil {
+		if _, err := s.store.GetProfile(ctx, *req.LLMProfileID); err != nil {
+			return fmt.Errorf("llm_profile_id is unknown")
+		}
+	}
+	return nil
+}
+
+func uniqueUUIDs(in []uuid.UUID) []uuid.UUID {
+	seen := map[uuid.UUID]bool{}
+	out := make([]uuid.UUID, 0, len(in))
+	for _, id := range in {
+		if id == uuid.Nil || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
 func (s *Server) createAgentDefinition(w http.ResponseWriter, r *http.Request) {
 	var req agentDefinitionRequest
 	if !decodeJSON(w, r, &req) {
@@ -311,6 +361,10 @@ func (s *Server) createAgentDefinition(w http.ResponseWriter, r *http.Request) {
 	}
 	normalizeAgentDefinition(&req)
 	if err := validateAgentDefinition(req); err != nil {
+		writeValidation(w, err.Error())
+		return
+	}
+	if err := s.validateAgentReferences(r.Context(), req); err != nil {
 		writeValidation(w, err.Error())
 		return
 	}
@@ -337,6 +391,10 @@ func (s *Server) updateAgentDefinition(w http.ResponseWriter, r *http.Request) {
 	}
 	normalizeAgentDefinition(&req)
 	if err := validateAgentDefinition(req); err != nil {
+		writeValidation(w, err.Error())
+		return
+	}
+	if err := s.validateAgentReferences(r.Context(), req); err != nil {
 		writeValidation(w, err.Error())
 		return
 	}
@@ -514,6 +572,69 @@ func (s *Server) helperContext(parent context.Context, authHeader string, engage
 		if v, err := get("/api/tasks?engagement_id=" + engagementID.String() + "&limit=50"); err == nil {
 			out["tasks"] = v
 		}
+		if v, err := get("/api/engagements/" + engagementID.String() + "/endpoints?limit=200"); err == nil {
+			if m, ok := v.(map[string]any); ok {
+				if items, ok := m["items"].([]any); ok {
+					eps := make([]map[string]any, 0, len(items))
+					for _, raw := range items {
+						it, _ := raw.(map[string]any)
+						eps = append(eps, map[string]any{
+							"host": it["host"], "method": it["method"], "path": it["path"],
+							"detected_tech": it["detected_tech"], "auth_required": it["auth_required"],
+						})
+					}
+					out["endpoints"] = map[string]any{"items": eps, "total": m["total"]}
+				}
+			}
+		}
+		if v, err := get("/api/engagements/" + engagementID.String() + "/coverage-matrix"); err == nil {
+			if m, ok := v.(map[string]any); ok {
+				out["coverage_matrix"] = map[string]any{
+					"endpoint_count": lenAny(m["endpoints"]), "test_count": lenAny(m["tests"]),
+					"principal_count": lenAny(m["principals"]), "classes": m["classes"],
+				}
+			}
+		}
+		if v, err := get("/api/engagements/" + engagementID.String() + "/principals"); err == nil {
+			if m, ok := v.(map[string]any); ok {
+				if items, ok := m["items"].([]any); ok {
+					ps := make([]map[string]any, 0, len(items))
+					for _, raw := range items {
+						it, _ := raw.(map[string]any)
+						ps = append(ps, map[string]any{"name": it["name"], "role_label": it["role_label"], "auth_method": it["auth_method"]})
+					}
+					out["principals"] = map[string]any{"items": ps}
+				}
+			}
+		}
+	}
+	if v, err := get("/api/skills?limit=200"); err == nil {
+		if m, ok := v.(map[string]any); ok {
+			if items, ok := m["items"].([]any); ok {
+				ss := make([]map[string]any, 0, len(items))
+				for _, raw := range items {
+					it, _ := raw.(map[string]any)
+					desc := fmt.Sprint(it["description"])
+					if len(desc) > 180 {
+						desc = desc[:180]
+					}
+					ss = append(ss, map[string]any{"id": it["id"], "name": it["name"], "description": desc})
+				}
+				out["skills"] = map[string]any{"items": ss, "total": m["total"]}
+			}
+		}
+	}
+	if v, err := get("/api/agent-definitions"); err == nil {
+		if m, ok := v.(map[string]any); ok {
+			if items, ok := m["items"].([]any); ok {
+				as := make([]map[string]any, 0, len(items))
+				for _, raw := range items {
+					it, _ := raw.(map[string]any)
+					as = append(as, map[string]any{"name": it["name"], "base_role": it["base_role"]})
+				}
+				out["agent_definitions"] = map[string]any{"items": as}
+			}
+		}
 	}
 	if taskID != nil {
 		if v, err := get("/api/tasks/" + taskID.String()); err == nil {
@@ -558,6 +679,13 @@ func helperDraft(req helperRequest, ctxData map[string]any) helperResponse {
 	default:
 		return helperResponse{Kind: "chat", Text: stateText + "\n\nI can draft scope rules, approval rules, an agent config, a skill, or an MCP config. I never save or execute anything."}
 	}
+}
+
+func lenAny(v any) int {
+	if a, ok := v.([]any); ok {
+		return len(a)
+	}
+	return 0
 }
 
 func helperStateText(c map[string]any) string {
@@ -632,32 +760,174 @@ func helperAgentDraft(desc string, c map[string]any) map[string]any {
 	if strings.Contains(low, "reporter") {
 		role = "reporter"
 	}
+
+	// Build a compact target signal set from the engagement context: the
+	// operator description, asset types/values, endpoint technologies and
+	// finding titles are enough to choose a sensible tool/skill starter set.
+	signals := []string{low}
+	if eng, ok := c["engagement"].(map[string]any); ok {
+		signals = append(signals, strings.ToLower(fmt.Sprint(eng["name"])))
+	}
+	if assets, ok := c["assets"].(map[string]any); ok {
+		if items, ok := assets["items"].([]any); ok {
+			for _, raw := range items {
+				it, _ := raw.(map[string]any)
+				signals = append(signals, strings.ToLower(fmt.Sprint(it["type"])), strings.ToLower(fmt.Sprint(it["value"])))
+			}
+		}
+	}
+	if eps, ok := c["endpoints"].(map[string]any); ok {
+		if items, ok := eps["items"].([]any); ok {
+			for _, raw := range items {
+				it, _ := raw.(map[string]any)
+				signals = append(signals, strings.ToLower(fmt.Sprint(it["detected_tech"])), strings.ToLower(fmt.Sprint(it["path"])))
+			}
+		}
+	}
+	if fs, ok := c["findings"].(map[string]any); ok {
+		if items, ok := fs["items"].([]any); ok {
+			for _, raw := range items {
+				it, _ := raw.(map[string]any)
+				signals = append(signals, strings.ToLower(fmt.Sprint(it["title"])))
+			}
+		}
+	}
+	signal := strings.Join(signals, " ")
+
+	// Target-sensitive starter tools. Every ID is validated against the
+	// live tool-definitions context before it lands in the draft.
+	wanted := map[string]bool{}
+	add := func(names ...string) {
+		for _, n := range names {
+			wanted[strings.ToLower(n)] = true
+		}
+	}
+	switch {
+	case strings.Contains(signal, "wordpress") || strings.Contains(signal, "wp-"):
+		add("wpscan", "whatweb", "nuclei", "httpx")
+	case strings.Contains(signal, "graphql"):
+		add("nuclei", "httpx", "arjun")
+	case strings.Contains(signal, "subdomain") || strings.Contains(signal, "takeover"):
+		add("subfinder", "subzy", "tlsx", "dnsx")
+	case strings.Contains(signal, "port") || strings.Contains(signal, "network"):
+		add("naabu", "nmap", "tlsx")
+	case strings.Contains(signal, "tls") || strings.Contains(signal, "ssl") || strings.Contains(signal, "certificate"):
+		add("testssl", "tlsx", "sslscan")
+	case strings.Contains(signal, "xss") || strings.Contains(signal, "script"):
+		add("dalfox", "kxss", "arjun", "httpx")
+	case strings.Contains(signal, "sql"):
+		add("sqlmap", "ghauri", "arjun")
+	case strings.Contains(signal, "crlf"):
+		add("crlfuzz", "httpx")
+	case strings.Contains(signal, "js") || strings.Contains(signal, "source") || strings.Contains(signal, "secret"):
+		add("subjs", "jsa", "xnlinkfinder", "urlfinder", "httpx")
+	case strings.Contains(signal, "auth") || strings.Contains(signal, "login") || strings.Contains(signal, "browser"):
+		add("playwright browser", "httpx", "arjun")
+	case strings.Contains(signal, "crawl") || strings.Contains(signal, "url") || strings.Contains(signal, "api"):
+		add("httpx", "katana", "gospider", "hakrawler", "ffuf")
+	default:
+		add("httpx", "katana", "nuclei")
+	}
+
 	tools := []string{}
+	available := map[string]bool{}
 	if t := c["tools"].(map[string]any); t != nil {
 		if items, ok := t["items"].([]any); ok {
 			for _, raw := range items {
 				it, _ := raw.(map[string]any)
+				id := fmt.Sprint(it["id"])
 				name := strings.ToLower(fmt.Sprint(it["name"]))
-				match := false
-				switch {
-				case strings.Contains(low, "js") || strings.Contains(low, "source") || strings.Contains(low, "secret"):
-					match = name == "subjs" || name == "jsa" || name == "xnlinkfinder"
-				case strings.Contains(low, "browser") || strings.Contains(low, "auth") || strings.Contains(low, "login"):
-					match = name == "playwright browser"
-				case strings.Contains(low, "tls") || strings.Contains(low, "ssl"):
-					match = name == "testssl"
-				case strings.Contains(low, "crawl") || strings.Contains(low, "http"):
-					match = name == "httpx" || name == "katana"
-				}
-				if match {
-					tools = append(tools, fmt.Sprint(it["id"]))
+				available[name] = true
+				if wanted[name] && id != "" {
+					tools = append(tools, id)
 				}
 			}
 		}
 	}
-	return map[string]any{"name": helperSlug(desc), "base_role": role,
-		"system_prompt": "You are a Hackbot specialized " + role + " focused on: " + desc + ". Stay strictly in scope, bind evidence to findings, and stop when the objective is covered or budget is exhausted.",
-		"tool_ids":      tools, "skill_ids": []string{}}
+
+	// Skills: match the description/name against the target signal, capped.
+	skills := []string{}
+	if sk := c["skills"].(map[string]any); sk != nil {
+		if items, ok := sk["items"].([]any); ok {
+			for _, raw := range items {
+				it, _ := raw.(map[string]any)
+				id := fmt.Sprint(it["id"])
+				text := strings.ToLower(fmt.Sprint(it["name"]) + " " + fmt.Sprint(it["description"]))
+				if id == "" {
+					continue
+				}
+				matched := false
+				for _, token := range []string{"xss", "ssrf", "sql", "idor", "auth", "jwt", "graphql", "cloud", "subdomain", "tls", "api", "upload", "deserial", "race"} {
+					if strings.Contains(signal, token) && strings.Contains(text, token) {
+						matched = true
+						break
+					}
+				}
+				if matched {
+					skills = append(skills, id)
+					if len(skills) >= 6 {
+						break
+					}
+				}
+			}
+		}
+	}
+
+	targetBits := []string{}
+	if eps, ok := c["endpoints"].(map[string]any); ok {
+		if items, ok := eps["items"].([]any); ok && len(items) > 0 {
+			tech := map[string]bool{}
+			for _, raw := range items {
+				it, _ := raw.(map[string]any)
+				if v := strings.TrimSpace(fmt.Sprint(it["detected_tech"])); v != "" {
+					tech[v] = true
+				}
+			}
+			if len(tech) > 0 {
+				targetBits = append(targetBits, "detected technologies: "+strings.Join(keysOf(tech), ", "))
+			}
+			targetBits = append(targetBits, fmt.Sprintf("%d endpoints observed", len(items)))
+		}
+	}
+	if assets, ok := c["assets"].(map[string]any); ok {
+		if items, ok := assets["items"].([]any); ok {
+			targetBits = append(targetBits, fmt.Sprintf("%d in-scope assets", len(items)))
+		}
+	}
+	targetSummary := strings.Join(targetBits, "; ")
+
+	prompt := "You are a Hackbot specialized " + role + " focused on: " + desc + "."
+	if targetSummary != "" {
+		prompt += " Target profile: " + targetSummary + "."
+	}
+	if len(tools) > 0 {
+		prompt += " Prefer the attached registry tools for this target; every action still passes the scope/approval gate."
+	}
+	if len(skills) > 0 {
+		prompt += " Use the attached skills as the procedure when they match."
+	}
+	prompt += " Stay strictly in scope, bind evidence to findings, and stop when the objective is covered or the budget is exhausted."
+
+	rationale := "Draft based on the engagement target profile"
+	if targetSummary != "" {
+		rationale += " (" + targetSummary + ")"
+	}
+	rationale += "; tools=" + fmt.Sprintf("%d", len(tools)) + ", skills=" + fmt.Sprintf("%d", len(skills)) + "."
+
+	return map[string]any{
+		"name": helperSlug(desc), "base_role": role,
+		"system_prompt": prompt, "tool_ids": tools, "skill_ids": skills,
+		"rationale": rationale, "target_summary": targetSummary,
+	}
+}
+
+func keysOf(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func helperMCPDraft(desc string) (map[string]any, bool, string) {
@@ -726,7 +996,7 @@ func helperShape(kind string) string {
 	case "approval":
 		return "Return JSON with keys name, priority, match_type, pattern, tool_pattern, effect. Prefer effect=require_approval unless explicitly told to deny."
 	case "agent":
-		return "Return JSON with keys name, base_role, system_prompt, tool_ids, skill_ids. Use only tool IDs present in the supplied tool-definitions context."
+		return "Return JSON with keys name, base_role, system_prompt, tool_ids, skill_ids, rationale, target_summary. Use only tool/skill IDs present in the supplied context. Tailor the prompt and tool/skill subset to the engagement endpoints, detected technologies, assets and findings summaries; do not invent scope."
 	case "skill":
 		return "Return JSON with keys name, description, content (markdown procedure)."
 	case "mcp":

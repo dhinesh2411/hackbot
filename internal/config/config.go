@@ -112,7 +112,7 @@ func Load() (*Config, error) {
 	cfg.MaxTaskBudgetTurns = envInt("HACKBOT_MAX_TASK_BUDGET_TURNS", 5000)
 	cfg.DefaultTaskBudgetTokens = int64(envInt("HACKBOT_DEFAULT_TASK_BUDGET_TOKENS", 4000000))
 	cfg.DefaultTaskBudgetTurns = envInt("HACKBOT_DEFAULT_TASK_BUDGET_TURNS", 1000)
-	cfg.MaxIntentsPerRound = envInt("HACKBOT_MAX_INTENTS_PER_ROUND", 3)
+	cfg.MaxIntentsPerRound = envInt("HACKBOT_MAX_INTENTS_PER_ROUND", 12)
 	cfg.BrowserURL = strings.TrimSpace(os.Getenv("HACKBOT_BROWSER_URL"))
 	cfg.BrowserToken = strings.TrimSpace(os.Getenv("HACKBOT_BROWSER_TOKEN"))
 	cfg.NotifyWebhookURL = strings.TrimSpace(os.Getenv("HACKBOT_NOTIFY_WEBHOOK_URL"))

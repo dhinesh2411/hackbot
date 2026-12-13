@@ -12,6 +12,8 @@ import HelperPanel from "./HelperPanel";
 const NAV = [
   { href: "/engagements", label: "Engagements", roles: ["admin", "offense", "dfir", "blue", "patch"] },
   { href: "/campaigns", label: "Campaigns", roles: ["admin", "offense", "dfir"] },
+  { href: "/red-team", label: "Red Team", roles: ["admin", "offense", "dfir"] },
+  { href: "/red-team/arsenal", label: "Arsenal", roles: ["admin", "offense", "dfir"] },
   { href: "/tasks", label: "Tasks", roles: ["admin", "offense", "dfir"] },
   { href: "/findings", label: "Findings", roles: ["admin", "offense", "dfir", "blue", "patch"] },
   { href: "/assets", label: "Assets", roles: ["admin", "offense", "dfir", "blue"] },
@@ -89,10 +91,15 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <button className="btn btn-ghost" onClick={logout}>Sign out</button>
         </div>
         <nav className="nav" aria-label="Main navigation">
-          {NAV.filter(item => item.roles.includes(role)).map(item => {
-            const active = pathname === item.href || pathname.startsWith(item.href + "/");
-            return <a key={item.href} href={item.href} className={"nav-link" + (active ? " active" : "")} aria-current={active ? "page" : undefined}>{item.label}</a>;
-          })}
+          {(() => {
+            const visible = NAV.filter(item => item.roles.includes(role));
+            const matches = visible.filter(item => pathname === item.href || pathname.startsWith(item.href + "/"));
+            const best = matches.sort((a, b) => b.href.length - a.href.length)[0]?.href;
+            return visible.map(item => {
+              const active = item.href === best;
+              return <a key={item.href} href={item.href} className={"nav-link" + (active ? " active" : "")} aria-current={active ? "page" : undefined}>{item.label}</a>;
+            });
+          })()}
         </nav>
       </header>
       <main className="page">{children}</main>

@@ -482,3 +482,104 @@ tbody tr:hover { background: var(--panel-2); }
 .helper-fab { position: fixed; right: 20px; bottom: 20px; z-index: 55; width: 48px; height: 48px; border-radius: 999px; border: 1px solid var(--line); background: var(--accent); color: var(--on-accent); font-weight: 900; cursor: pointer; box-shadow: 0 10px 30px var(--shadow-strong); }
 .helper-panel { position: fixed; right: 20px; bottom: 78px; z-index: 56; width: min(440px, calc(100vw - 32px)); max-height: min(680px, calc(100vh - 110px)); display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px; box-shadow: 0 30px 90px var(--shadow-strong); }
 .helper-msgs { overflow: auto; max-height: 430px; min-height: 160px; border: 1px solid var(--line-soft); border-radius: 9px; padding: 8px; background: var(--panel-2); }
+
+/* ── Red Team Mode launch animation + operator portal ─────────────────────── */
+.rt-launch {
+  position: fixed; inset: 0; z-index: 2000;
+  display: grid; place-items: center;
+  background: radial-gradient(circle at 50% 40%, rgba(180, 30, 45, .22), rgba(3, 6, 12, .94) 62%);
+  backdrop-filter: blur(6px);
+  animation: rtFade .25s ease-out both;
+}
+.rt-launch-box { text-align: center; width: min(460px, 90vw); color: #f5e9ea; }
+.rt-launch-glyph {
+  width: 74px; height: 74px; margin: 0 auto 16px; display: grid; place-items: center;
+  border: 1px solid rgba(255, 90, 105, .75); border-radius: 18px;
+  color: #ff5a69; font-weight: 850; letter-spacing: .18em; font-size: 20px;
+  box-shadow: 0 0 38px rgba(220, 30, 50, .35), inset 0 0 24px rgba(220, 30, 50, .16);
+  animation: rtPulse 1.1s ease-in-out infinite;
+}
+.rt-launch-title { font-size: 26px; font-weight: 850; letter-spacing: .22em; color: #ff6a78; }
+.rt-launch-sub { margin-top: 8px; font-size: 13px; color: #c7b8ba; }
+.rt-launch-scan { margin: 22px auto 12px; width: 100%; height: 3px; background: rgba(255,255,255,.08); overflow: hidden; border-radius: 999px; }
+.rt-launch-scan span { display: block; width: 38%; height: 100%; background: linear-gradient(90deg, transparent, #ff4d5e, transparent); animation: rtScan 1.05s linear infinite; }
+.rt-launch-meta { font-size: 11px; letter-spacing: .08em; color: #8e7b7e; text-transform: uppercase; }
+@keyframes rtScan { from { transform: translateX(-110%); } to { transform: translateX(310%); } }
+@keyframes rtPulse { 50% { box-shadow: 0 0 60px rgba(255, 60, 80, .55), inset 0 0 30px rgba(255, 60, 80, .24); } }
+@keyframes rtFade { from { opacity: 0; } to { opacity: 1; } }
+
+.ops-shell {
+  max-width: 1400px; margin: 0 auto; padding: 2px 0 28px;
+  --ops-red: #e23b4c; --ops-red-soft: rgba(226, 59, 76, .14);
+  animation: opsIn .35s ease-out both;
+}
+@keyframes opsIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.ops-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  border: 1px solid var(--line); border-left: 3px solid var(--ops-red);
+  border-radius: 14px; padding: 16px 18px;
+  background: linear-gradient(100deg, var(--ops-red-soft), transparent 48%), var(--panel);
+}
+.ops-brand { display: flex; align-items: center; gap: 14px; }
+.ops-glyph {
+  width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center;
+  color: var(--ops-red); border: 1px solid var(--ops-red); font-weight: 850; letter-spacing: .12em;
+  background: var(--ops-red-soft);
+}
+.ops-kicker { font-size: 10px; letter-spacing: .2em; color: var(--ops-red); font-weight: 750; }
+.ops-head h1 { margin: 2px 0 0; font-size: 22px; }
+.ops-sub { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 10px 4px 0; font-size: 12px; color: var(--muted); }
+.ops-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
+.ops-stats > div { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--panel); }
+.ops-stats span { display: block; font-size: 9px; letter-spacing: .14em; color: var(--muted); }
+.ops-stats strong { display: block; margin-top: 3px; font-size: 22px; }
+.ops-grid { display: grid; grid-template-columns: 1fr 1.15fr; gap: 14px; }
+.ops-label { font-size: 9px; letter-spacing: .14em; color: var(--muted); margin-bottom: 3px; }
+.ops-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.ops-foot { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line-soft); font-size: 11px; color: var(--muted); }
+@media (max-width: 900px) { .ops-grid { grid-template-columns: 1fr; } .ops-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* ── Red Team Arsenal ────────────────────────────────────────────────────── */
+.arsenal-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.arsenal-stats > div { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--panel); }
+.arsenal-stats span { display: block; font-size: 9px; letter-spacing: .14em; color: var(--muted); }
+.arsenal-stats strong { display: block; margin-top: 3px; font-size: 22px; }
+.arsenal-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 14px; align-items: start; }
+.arsenal-filters { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 14px; }
+.arsenal-filter-block { display: flex; flex-direction: column; gap: 7px; }
+.arsenal-filter-block select { width: 100%; }
+.arsenal-label { font-size: 9px; letter-spacing: .14em; color: var(--muted); font-weight: 700; }
+.arsenal-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.arsenal-chip { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 3px 9px; font-size: 11px; cursor: pointer; }
+.arsenal-chip.active { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.arsenal-cat-list { display: flex; flex-direction: column; gap: 2px; max-height: 320px; overflow: auto; }
+.arsenal-cat { display: flex; justify-content: space-between; gap: 6px; border: 0; background: transparent; color: var(--text); text-align: left; padding: 5px 7px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+.arsenal-cat:hover { background: var(--hover); }
+.arsenal-cat.active { background: var(--selected); color: var(--accent); }
+.arsenal-cat em { font-style: normal; color: var(--muted); font-size: 11px; }
+.arsenal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; margin-top: 10px; }
+.arsenal-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: var(--bg-soft); display: flex; flex-direction: column; gap: 7px; }
+.arsenal-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.arsenal-card-head strong { font-size: 14px; }
+.arsenal-card-meta { font-size: 10px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px; }
+.arsenal-card p { margin: 0; color: var(--muted); min-height: 48px; }
+.arsenal-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.arsenal-card-actions { gap: 6px; margin-top: auto; }
+.arsenal-templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin-top: 10px; }
+.arsenal-template { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); border-radius: 9px; padding: 10px; text-decoration: none; color: var(--text); background: var(--bg-soft); }
+.arsenal-template:hover { border-color: var(--accent); }
+.arsenal-template span { font-size: 11px; color: var(--muted); }
+.arsenal-template em { font-style: normal; font-size: 10px; color: var(--accent); }
+.arsenal-modal { position: fixed; inset: 0; z-index: 2100; background: rgba(2, 5, 10, .72); backdrop-filter: blur(4px); display: grid; place-items: center; padding: 24px; }
+.arsenal-modal-box { width: min(920px, 96vw); max-height: 90vh; overflow: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 18px; }
+.arsenal-playbook { white-space: pre-wrap; font-family: var(--mono, ui-monospace); font-size: 11.5px; line-height: 1.55; background: var(--bg-soft); border: 1px solid var(--line); border-radius: 9px; padding: 12px; max-height: 58vh; overflow: auto; }
+@media (max-width: 900px) { .arsenal-layout { grid-template-columns: 1fr; } .arsenal-filters { position: static; } .arsenal-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ── Red Team three execution modes ──────────────────────────────────────── */
+.rt-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.rt-mode { display: flex; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: var(--panel); }
+.rt-mode.active { border-color: color-mix(in srgb, var(--danger, #e23b4c) 45%, var(--line)); background: linear-gradient(120deg, color-mix(in srgb, var(--danger, #e23b4c) 9%, transparent), var(--panel) 60%); }
+.rt-mode-num { font-size: 11px; font-weight: 800; color: var(--danger, #e23b4c); letter-spacing: .08em; }
+.rt-mode strong { display: block; font-size: 13px; margin-bottom: 3px; }
+.rt-mode span { font-size: 11px; color: var(--muted); line-height: 1.45; }
+@media (max-width: 900px) { .rt-modes { grid-template-columns: 1fr; } }

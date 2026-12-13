@@ -1,3 +1,167 @@
+## 2.3.13 — 2026-12-13
+
+Parallel-worker constraint fix.
+
+- Migration 0029 raises the `tasks.max_workers` database CHECK from 8 to 32,
+  matching the API/UI validation. The live coverage-speed test exposed the
+  drift: the API accepted 16 but PostgreSQL rejected it with
+  `tasks_max_workers_check`.
+- No behavior change for existing tasks; the default remains 8 in the UI and
+  `max_workers` remains optional.
+
+## 2.3.12 — 2026-12-13
+
+Faster coverage for short event windows.
+
+- **Coverage profiles** on engagements: `quick` (6 classes), `standard`
+  (12 classes, default) and `deep` (all 20). The profile controls the matrix
+  denominator and UI columns; findings/evidence may still use any canonical
+  class. Existing engagements default to `standard`.
+- **Fast triage**: `POST /api/engagements/{id}/coverage/triage` marks clearly
+  non-applicable cells (state-changing classes on GET/HEAD; parameter-dependent
+  classes on parameterless endpoints) as `inconclusive` in one bulk transaction.
+  It never claims clean and never overwrites a real test. Triage runs
+  automatically on task start and is available as a button on the Coverage
+  Matrix page.
+- **More parallel work**: planner intents per round default 12 (was 3), task
+  `max_workers` accepts 1–32 (UI default 8, was 2). Each worker is a separate
+  opencode session; 8–16 is the practical range on a 32 GB host.
+- Migration 0028 adds `engagements.coverage_profile`.
+- Tests for profiles, quick/standard/deep totals, triage idempotence and bulk
+  insertion.
+
+## 2.3.11 — 2026-12-12
+
+Verifier fixes from the Apache httpd web-to-root run.
+
+- The verifier now falls back to a raw HTTP/1.1 writer when `net/url` rejects an
+  evidence URL containing deliberately malformed escapes (for example the
+  double-encoded traversal path used by CVE-2021-41773). It sends the exact
+  request target instead of failing with `invalid URL escape`.
+- String request bodies are reproduced byte-for-byte instead of being
+  JSON-quoted; structured bodies remain JSON encoded.
+- Baseline normalization now uses the recorded **response** content type (with
+  request content-type as fallback) instead of always using the request
+  content-type, so normalized 2-of-2 comparison matches on form POST evidence.
+- New tests cover both the raw fallback and exact string-body reproduction.
+
+## 2.3.10 — 2026-12-12
+
+Web-to-root live-run fixes.
+
+- Coverage Matrix now accepts the classes the live Tomcat run needed:
+  `path_traversal`, `arbitrary_file_write`, `file_upload`, `command_injection`,
+  `information_disclosure`, `XXE`, `CSRF`, `open_redirect`, `SSTI`, `NoSQLi`,
+  `LDAP_injection` and `race_condition`, plus aliases such as `lfi`, `traversal`,
+  `path-traversal`, `arbitrary-file-write`, `rce`, `cmdi`, `ssti` and `xxe`.
+  The HTTP and store layers now share `model.VulnerabilityClasses` so the matrix
+  totals and the accepted list cannot drift.
+- Worker prompt: verify high/critical findings with `hackbot_verify_finding`
+  **before** removing the shell/upload/config artifact; use unique random names
+  for PUT/write/upload/DELETE tests; never overwrite or delete files the worker
+  did not create; restore accidental overwrites from evidence; record one
+  canonical finding per root cause instead of near-duplicates.
+- Planner prompt: operator steering that says STOP / objective complete /
+  do not submit more intents is authoritative; submit an empty list immediately.
+- `hackbot_record_finding` now returns a `next_step` for high/critical findings
+  pointing at the verifier, and the HTTP/verify tool descriptions document the
+  accepted coverage classes and the verify-before-cleanup order.
+
+## 2.3.9 — 2026-12-12
+
+Red-team activation guidance.
+
+- The approved/active validation error now names exactly what is missing
+  (`authorization_ref`, `phases`) and points to the fix instead of repeating the
+  generic rule.
+- The Red Team detail UI disables Save/Save & activate while approved/active
+  requirements are missing, shows inline field hints, and adds an **Autofill
+  requirements** action that generates a competition authorization reference
+  (`COMP-<date>-<activity>`) and a target-aware 7-phase plan.
+- Client-side pre-check prevents the round-trip for the common empty-auth/empty-
+  plan case. Full-auto task start still auto-activates with generated defaults.
+
+## 2.3.8 — 2026-12-12
+
+Red Team Arsenal, operation templates and three explicit execution modes.
+
+- **Red Team Arsenal** (`/red-team/arsenal`) — searchable catalog of 1,000+
+  tools and references generated from JoasASantos/Awesome-Red-Team-Operations,
+  plus AdStrike, Giskard OSS, PyRIT, RedteamAgent and the Awesome list itself.
+  Filter by category, kill-chain phase, type and adapter; native entries can be
+  enabled in the engagement toolset with one click.
+- **Authorized playbooks** — `GET /api/red-team/arsenal/{slug}/playbook.md`
+  renders a target-aware runbook (scope, ROE, pre-flight, least-invasive steps,
+  evidence/reporting and stop conditions) without executing anything.
+- **Operation templates** — `GET /api/red-team/templates` exposes web-blackbox,
+  AD attack-path, AI/LLM/agentic, ransomware affiliate, espionage/APT and
+  insider templates. `POST /api/red-team-activities/plan` accepts `template`
+  and returns phase goals, ATT&CK IDs and recommended arsenal slugs.
+- Phase plans now carry `tool_slugs`; the activity report includes the arsenal
+  appendix. Unknown slugs are rejected.
+- `GET /api/red-team-activities/{id}/runbook.md` renders an end-to-end operation
+  runbook (scope/ROE, execution gate, per-phase checklist, native invocation,
+  evidence/reporting and stop conditions). The Red Team detail page downloads
+  both report and runbook.
+- **Three explicit modes** — Human (`manual`), Semi-human (`semi`) and Full
+  auto (`auto`). Aliases (`human`, `semi-human`, `full-auto`, …) are normalized
+  on create/update. Full auto **never prompts**: it also bypasses explicit
+  deny rules (scope is still enforced) and auto-activates a linked
+  draft/approved/paused red-team activity, filling a system authorization
+  reference and a default phase plan when missing.
+- Red Team page surfaces the three modes and operation-template selector;
+  task create/detail and the operator portal use the same labels.
+- Migration 0027 extends the seeded internal-tool auto-approval rule to both
+  read-only arsenal tools, so Human/Semi-human sessions do not prompt for them.
+- Worker agents get read-only `hackbot_redteam_arsenal` (search) and
+  `hackbot_redteam_playbook` (authorized runbook for a slug) tools, and the
+  activity prompt tells them to use the phase tool slugs. Both are internal and
+  never executable against a target.
+
+## 2.3.7 — 2026-12-12
+
+Red Team Mode operator portal.
+
+- Single-click **Enter Red Team Mode** with an animated transition into a
+  full-screen operator portal (`/red-team/ops`).
+- Portal aggregates the current engagement scan context: scope/ROE, active
+  activity/phases, assets, endpoints, coverage, tasks, findings and pending
+  approvals, with quick links back to the gated console.
+- Added the external red-team tooling integration plan for AdStrike, Giskard,
+  PyRIT, RedteamAgent and Awesome-Red-Team-Operations in
+  `docs/RED_TEAM_TOOLING.md`; adapters are proposed behind scope/approval gates,
+  not vendored or auto-executed.
+
+## 2.3.6 — 2026-12-12
+
+Red-team activities with human activation.
+
+- New engagement-scoped `red_team_activities`: objective, adversary profile, ROE, authorization reference, phase/TTP plan, status and linked tasks. Migration 0026.
+- `POST /api/red-team-activities/plan` drafts a target-aware phase/ATT&CK plan; the operator reviews and saves.
+- Activation gate: `approved`/`active` requires an authorization reference and at least one phase; linked tasks cannot start unless the activity is **active**. Scope and approval rules remain enforced.
+- Orchestrator injects the activity objective, ROE and phase/ATT&CK plan into every session prompt and asks findings/nodes to be tagged with the executed technique.
+- New Red Team page: create drafts, edit ROE/phases, AI plan, activate, linked tasks, Markdown report. Task creation can link an activity; task detail links back.
+- RBAC: offense writes; DFIR can read activities/reports.
+
+## 2.3.5 — 2026-12-12
+
+Target-aware Agent Builder with human approval.
+
+- **Agent Builder context** now includes engagement scope, assets, endpoints and detected technologies, coverage-matrix counts, principals, findings, tasks, tools, skills and existing agents.
+- The deterministic fallback and the read-only helper draft an agent tailored to those signals; the AI prompt is instructed to use only known tool/skill IDs.
+- **Human-in-the-loop UI**: draft → edit → refine with feedback → save. Nothing is active until saved.
+- **Apply to task**: `GET/PUT /api/tasks/{id}/agents` attaches a saved agent to planner/worker/reporter; migration 0025.
+- The orchestrator appends the custom agent prompt, intersects its tool subset with the task snapshot, and adds its skills at session start. Task approval mode/scope still govern every action.
+- Saved agents are validated: unknown tool/skill/profile IDs are rejected.
+
+## 2.3.4 — 2026-12-12
+
+More bug-bounty registry tools.
+
+- Added opt-in tool definitions: `naabu` (ports), `tlsx` (TLS/SAN), `subzy` (takeover), `crlfuzz`, `urlfinder`, `shortscan`, `cdncheck`, `grpcurl`. Migration 0024.
+- Added `scripts/install-go-tools.sh` / `make tools` for the Go-based registry tools; Docker mounts `~/go/bin` at `/opt/hackbot-tools`.
+- README prerequisites/install updated with the new tool list.
+
 ## 2.3.3 — 2026-12-11
 
 - Removed third-party branding assets; restored the built-in Hackbot brand mark in the header, login card, and favicon.

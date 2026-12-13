@@ -116,6 +116,7 @@ Operators should stop tasks before restarting the server.
 | Browser redirect to out-of-scope host | Route aborts; post-action URL check fails; audit row + SSE | Lab `/escape` → 18082; expect `ok=false`, `scope_blocked` row |
 | Click opens out-of-scope host | Context route aborts; action returns `ok=false` with blocked URL | Lab `/escape-click`; expect blocked row |
 | Browser scope callback down | Bridge aborts HTTP(S) requests (fail closed) | Stop API; browser action fails |
-| Full-auto opaque script | Forces human approval; no auto-approve | `python3 poc.py` on full-auto task → 202 pending |
-| Interpreter with in-scope-looking arg | Still opaque; human approval | `python3 poc.py http://in-scope/` → 202 pending |
-| Parsed simple in-scope command | Existing full-auto/rule behavior | `curl http://in-scope/` → 200 auto |
+| Full-auto opaque script | Auto-approved; no prompt (scope gate only sees parseable targets) | `python3 poc.py` on full-auto task → 200 auto |
+| Interpreter with in-scope-looking arg | Auto-approved in full-auto; human in semi/manual | `python3 poc.py http://in-scope/` → 200 auto on full-auto |
+| Explicit deny rule on full-auto | Bypassed by design; scope still authoritative | deny rule + in-scope tool call on full-auto → 200 auto |
+| Parsed simple in-scope command | Normal full-auto/rule behavior | `curl http://in-scope/` → 200 auto |

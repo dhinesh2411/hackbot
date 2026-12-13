@@ -5,16 +5,41 @@ internal security competitions and engagements. Hackbot owns scope enforcement,
 approvals, evidence and the exploration graph; it delegates every LLM call to
 [opencode](https://opencode.ai) sessions (planner / worker / reporter).
 
-> **Release 2.3.3 — Phase 9: three approval modes, unlimited-zero budgets, live Coverage Matrix, OOB callbacks and report-grade findings.** Adds manual/semi/fully-automatic approval modes (full auto skips the run_command prompt while scope stays enforced), a Coverage Matrix that follows evidence/findings automatically, an HTTP out-of-band collector, multipart uploads, iframe support, HAR/WebSocket viewer, CVSS/VRT/CWE/remediation fields with SARIF export, h1.db duplicate pre-check, Prometheus metrics and backup/bridge tooling. Phase 8c/8d/8e principals, skill catalog, secure login, verifier hardening and report redaction/PDF remain included.
+> **Release 2.3.13 — Phase 9: Red Team Arsenal + operation templates, three execution modes (human / semi-human / full auto), red-team activities, target-aware Agent Builder, unlimited-zero budgets, live Coverage Matrix, more bounty tools, OOB callbacks and report-grade findings.** Adds human/semi-human/full-auto approval modes (full auto never prompts and auto-activates a linked activity; scope stays enforced), a Coverage Matrix that follows evidence/findings automatically, an HTTP out-of-band collector, multipart uploads, iframe support, HAR/WebSocket viewer, CVSS/VRT/CWE/remediation fields with SARIF export, h1.db duplicate pre-check, Prometheus metrics and backup/bridge tooling. Phase 8c/8d/8e principals, skill catalog, secure login, verifier hardening and report redaction/PDF remain included.
 >
 > Phase 6: the phase-5 team/RBAC platform gains a real tool registry
 > and per-engagement toolset, structured bulk-paste scope UX with URL path
 > prefixes and an asset preview, a light/dark theme, a Playwright browser tool
 > with gated authenticated flows and browser evidence, and custom MCP server
-> configuration with a connection test. Tasks support **manual**, **semi-automatic** or
-> **fully automatic** approval (scope always enforced). **No model/provider is
+> configuration with a connection test. Tasks support **human**, **semi-human** or
+> **full-auto** approval (scope always enforced). **No model/provider is
 > seeded**; see [docs/OPENCODE_AGENTS.md](docs/OPENCODE_AGENTS.md). Graph library:
 > React Flow + dagre. Reports: Markdown, PDF and SARIF.
+
+## Coverage speed for short events
+
+Engagements have a **coverage profile** (`quick` 6 classes, `standard` 12,
+`deep` 20). Task start runs a fast triage that marks clearly non-applicable
+cells `inconclusive` without overwriting real tests. Planner intents per round
+default to 12 and tasks support up to 32 parallel workers (8–16 practical on a
+32 GB host); use `quick` for a 6–9 hour window. See
+[docs/COVERAGE_SPEED.md](docs/COVERAGE_SPEED.md) for sizing and presets.
+
+## BEH-65 retest configuration
+
+The BEH 2026 findings package is imported as two skills: the full
+`beh-65-findings` playbook and the compact `beh-65-retest` index used by the
+saved **BEH-65 Retester** worker agent. See
+[docs/BEH_65_RETEST.md](docs/BEH_65_RETEST.md).
+
+## Validated web-to-root lab
+
+The repository includes a reproducible authorized lab test against Tomcat 8.5.19
+(CVE-2017-12615): full-auto task → unique JSP shell via PUT → `uid=0(root)`
+evidence → 2-of-2 finding verification → shell cleanup. See
+[docs/WEB_TO_ROOT_TEST.md](docs/WEB_TO_ROOT_TEST.md) for the Docker targets
+(Tomcat CVE-2017-12615 and Apache httpd CVE-2021-41773 with a SUID privesc),
+task goals and results.
 
 ## Why this shape
 
@@ -106,7 +131,7 @@ port **8080** and the optional Playwright bridge on **19120**.
 | PostgreSQL | 16 (14+ works); migrations apply at boot |
 | opencode | 2.5+; authenticated provider. Hackbot delegates all LLM calls to it. |
 | Chromium/Chrome | 120+; needed only for `hackbot_browser` and the bridge |
-| Optional tools | `httpx`, `nuclei`, `katana`, `ffuf`, `gobuster`, `sqlmap`, `whatweb`, `nikto`, `arjun`, `commix`, `testssl.sh`; the Docker image includes several, host tools are mounted when present. |
+| Optional tools | `subfinder`, `httpx`, `nuclei`, `katana`, `naabu`, `tlsx`, `subzy`, `crlfuzz`, `urlfinder`, `shortscan`, `cdncheck`, `grpcurl`, `ffuf`, `gobuster`, `sqlmap`, `whatweb`, `nikto`, `arjun`, `commix`, `testssl.sh`; Docker mounts the host Go bin, so install them on the host with `./scripts/install-go-tools.sh`. |
 
 Hackbot is an **API plus a static UI embedded in the Go binary**. The browser
 bridge is a separate host/Node process; it is optional for HTTP-only work but
@@ -137,6 +162,10 @@ production.
    node --version      # v22.x
    opencode --version
    opencode auth login
+
+   # Optional registry tools (subfinder/httpx/nuclei/naabu/tlsx/subzy/...):
+   ./scripts/install-go-tools.sh
+   export PATH="$HOME/go/bin:$PATH"
    ```
 
 2. **PostgreSQL**:
@@ -368,7 +397,7 @@ The Compose stack also exposes the container health check at
    ```text
    ~/.opencode/bin/opencode
    ~/.config/opencode
-   ~/.agents/skills
+   ~/.agents/skills   # see skills/README.md and scripts/install-skills.sh
    ~/go/bin
    ~/nuclei-templates
    ```
@@ -533,7 +562,7 @@ Useful overrides:
 | Light/dark CSS-variable theme; graph/JSON/evidence variants verified | ✅ |
 | Playwright browser tool: auth flows, scope-gated actions, browser evidence | ✅ |
 | Custom MCP servers: CRUD, test, worker-only merge, default needs_approval | ✅ |
-| Manual / semi / fully automatic approval modes (scope still enforced) | ✅ |
+| Human / semi-human / full-auto approval modes (scope still enforced) | ✅ |
 | Assets: tree, coverage graph, per-task exploration graph | ✅ |
 | Traffic: evidence list, request/response viewer, gate replay | ✅ |
 | Approvals: pending, history filters, rule CRUD + tester | ✅ |

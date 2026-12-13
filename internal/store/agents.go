@@ -169,3 +169,59 @@ func (s *Store) LatestSessionDebug(ctx context.Context, taskID uuid.UUID, role s
 }
 
 var _ = json.Marshal
+
+// SetTaskAgent attaches a custom agent definition to one task role.
+func (s *Store) SetTaskAgent(ctx context.Context, taskID uuid.UUID, role string, definitionID uuid.UUID) error {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO task_agents (task_id, role, agent_definition_id)
+		VALUES ($1,$2,$3)
+		ON CONFLICT (task_id, role) DO UPDATE
+		SET agent_definition_id=EXCLUDED.agent_definition_id, created_at=now()`,
+		taskID, role, definitionID)
+	return mapErr(err)
+}
+
+// DeleteTaskAgent removes the custom agent attached to a task role.
+func (s *Store) DeleteTaskAgent(ctx context.Context, taskID uuid.UUID, role string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM task_agents WHERE task_id=$1 AND role=$2`, taskID, role)
+	return mapErr(err)
+}
+
+// GetTaskAgent returns the custom agent attached to a task role, if any.
+func (s *Store) GetTaskAgent(ctx context.Context, taskID uuid.UUID, role string) (*model.AgentDefinition, error) {
+	row := s.pool.QueryRow(ctx, `SELECT a.id, a.name, a.base_role, a.system_prompt, a.tool_ids, a.skill_ids,
+		a.llm_profile_id, a.created_by, a.created_at, a.updated_at
+		FROM task_agents t JOIN agent_definitions a ON a.id=t.agent_definition_id
+		WHERE t.task_id=$1 AND t.role=$2`, taskID, role)
+	a, err := scanAgentDefinition(row)
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+// ListTaskAgents returns all role→agent attachments for a task.
+func (s *Store) ListTaskAgents(ctx context.Context, taskID uuid.UUID) (map[string]model.AgentDefinition, error) {
+	rows, err := s.pool.Query(ctx, `SELECT t.role, a.id, a.name, a.base_role, a.system_prompt, a.tool_ids, a.skill_ids,
+		a.llm_profile_id, a.created_by, a.created_at, a.updated_at
+		FROM task_agents t JOIN agent_definitions a ON a.id=t.agent_definition_id
+		WHERE t.task_id=$1`, taskID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	defer rows.Close()
+	out := map[string]model.AgentDefinition{}
+	for rows.Next() {
+		var role string
+		var a model.AgentDefinition
+		var tools, skills []byte
+		if err := rows.Scan(&role, &a.ID, &a.Name, &a.BaseRole, &a.SystemPrompt, &tools, &skills,
+			&a.LLMProfileID, &a.CreatedBy, &a.CreatedAt, &a.UpdatedAt); err != nil {
+			return nil, mapErr(err)
+		}
+		a.ToolIDs = jsonArrayOrEmpty(tools)
+		a.SkillIDs = jsonArrayOrEmpty(skills)
+		out[role] = a
+	}
+	return out, mapErr(rows.Err())
+}

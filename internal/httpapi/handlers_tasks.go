@@ -27,6 +27,7 @@ type taskCreateRequest struct {
 	CampaignID            *uuid.UUID           `json:"campaign_id"`
 	IncidentNotes         string               `json:"incident_notes"`
 	ApprovalMode          string               `json:"approval_mode"`
+	RedTeamActivityID     *uuid.UUID           `json:"red_team_activity_id"`
 }
 
 type taskUpdateRequest struct {
@@ -88,13 +89,12 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, "engagement scope is empty or invalid; refusing task creation (default deny): "+err.Error())
 		return
 	}
-	if req.ApprovalMode == "" {
-		req.ApprovalMode = "semi"
-	}
-	if !model.Contains(model.ApprovalModes, req.ApprovalMode) {
-		writeValidation(w, "approval_mode must be manual, semi or auto")
+	mode, ok := model.NormalizeApprovalMode(req.ApprovalMode)
+	if !ok {
+		writeValidation(w, "approval_mode must be human (manual), semi-human (semi) or full-auto (auto)")
 		return
 	}
+	req.ApprovalMode = mode
 	toolIDs, err := s.store.EnabledToolIDsForEngagement(r.Context(), req.EngagementID)
 	if err != nil {
 		s.storeErr(w, err, "engagement tools")
@@ -104,6 +104,25 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.store.GetCampaign(r.Context(), *req.CampaignID); err != nil {
 			s.storeErr(w, err, "campaign")
 			return
+		}
+	}
+	if req.RedTeamActivityID != nil {
+		if *req.RedTeamActivityID == uuid.Nil {
+			req.RedTeamActivityID = nil
+		} else {
+			act, err := s.store.GetRedTeamActivity(r.Context(), *req.RedTeamActivityID)
+			if err != nil {
+				s.storeErr(w, err, "red team activity")
+				return
+			}
+			if act.EngagementID != req.EngagementID {
+				writeValidation(w, "red_team_activity_id does not belong to the task engagement")
+				return
+			}
+			if act.Status == "archived" {
+				writeValidation(w, "red team activity is archived")
+				return
+			}
 		}
 	}
 	if len(req.IncidentNotes) > 20000 {
@@ -126,8 +145,8 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, fmt.Sprintf("budget_turns exceeds hard ceiling %d", s.cfg.MaxTaskBudgetTurns))
 		return
 	}
-	if req.MaxWorkers != nil && (*req.MaxWorkers < 1 || *req.MaxWorkers > 8) {
-		writeValidation(w, "max_workers must be 1-8")
+	if req.MaxWorkers != nil && (*req.MaxWorkers < 1 || *req.MaxWorkers > 32) {
+		writeValidation(w, "max_workers must be 1-32")
 		return
 	}
 	for role := range req.RoleProfiles {
@@ -200,6 +219,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		WorkerProfiles:        workerProfiles,
 		RoleProfiles:          req.RoleProfiles,
 		CampaignID:            req.CampaignID,
+		RedTeamActivityID:     req.RedTeamActivityID,
 		IncidentNotes:         req.IncidentNotes,
 		ApprovalMode:          req.ApprovalMode,
 		ToolIDs:               store.MarshalToolIDs(toolIDs),
@@ -243,8 +263,13 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, err.Error())
 		return
 	}
+	activityID, err := queryUUID(r, "activity_id")
+	if err != nil {
+		writeValidation(w, err.Error())
+		return
+	}
 	items, total, err := s.store.ListTasks(r.Context(), store.TaskFilter{
-		EngagementID: engagementID, Status: status, Limit: limit, Offset: offset,
+		EngagementID: engagementID, RedTeamActivityID: activityID, Status: status, Limit: limit, Offset: offset,
 	})
 	if err != nil {
 		s.storeErr(w, err, "tasks")
@@ -331,8 +356,8 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, fmt.Sprintf("budget_turns exceeds hard ceiling %d", s.cfg.MaxTaskBudgetTurns))
 		return
 	}
-	if req.MaxWorkers != nil && (*req.MaxWorkers < 1 || *req.MaxWorkers > 8) {
-		writeValidation(w, "max_workers must be 1-8")
+	if req.MaxWorkers != nil && (*req.MaxWorkers < 1 || *req.MaxWorkers > 32) {
+		writeValidation(w, "max_workers must be 1-32")
 		return
 	}
 	if req.CampaignID != nil {
@@ -346,10 +371,12 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.ApprovalMode != nil {
-		if !model.Contains(model.ApprovalModes, *req.ApprovalMode) {
-			writeValidation(w, "approval_mode must be manual, semi or auto")
+		mode, ok := model.NormalizeApprovalMode(*req.ApprovalMode)
+		if !ok {
+			writeValidation(w, "approval_mode must be human (manual), semi-human (semi) or full-auto (auto)")
 			return
 		}
+		*req.ApprovalMode = mode
 	}
 	t, err := s.store.UpdateTask(r.Context(), id, store.TaskUpdate{
 		Goal: req.Goal, Status: req.Status, BudgetTokens: req.BudgetTokens, BudgetTurns: req.BudgetTurns,

@@ -6,11 +6,9 @@ import (
 	"sort"
 
 	"github.com/google/uuid"
-)
 
-var coverageVulnerabilityClasses = []string{
-	"IDOR", "BFLA", "SQLi", "XSS", "SSRF", "business_logic", "auth_bypass", "injection_other",
-}
+	"github.com/dhinesh2411/hackbot/internal/model"
+)
 
 type CoverageMatrixRow struct {
 	Host               string `json:"host"`
@@ -36,6 +34,11 @@ func (s *Store) CoverageMatrixSummary(ctx context.Context, engagementID uuid.UUI
 	if limit <= 0 {
 		limit = 25
 	}
+	var profile string
+	if err := s.pool.QueryRow(ctx, `SELECT coverage_profile FROM engagements WHERE id=$1`, engagementID).Scan(&profile); err != nil {
+		return CoverageMatrixSummary{}, mapErr(err)
+	}
+	classes := model.CoverageClasses(profile)
 	if limit > 200 {
 		limit = 200
 	}
@@ -72,7 +75,7 @@ func (s *Store) CoverageMatrixSummary(ctx context.Context, engagementID uuid.UUI
 	summary := CoverageMatrixSummary{}
 	rows := make([]CoverageMatrixRow, 0)
 	for _, ep := range endpoints {
-		for _, class := range coverageVulnerabilityClasses {
+		for _, class := range classes {
 			for _, p := range plist {
 				summary.Total++
 				key := fmt.Sprintf("%s|%s|%s", ep.ID, class, p.ID)

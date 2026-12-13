@@ -26,7 +26,7 @@ import (
 // Version is overridable at build time:
 //
 //	go build -ldflags "-X github.com/dhinesh2411/hackbot/internal/httpapi.Version=1.2.3"
-var Version = "2.3.3"
+var Version = "2.3.13"
 
 // TaskRunner is implemented by the orchestrator.
 type TaskRunner interface {
@@ -185,6 +185,19 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/campaigns/{id}", s.getCampaign)
 	mux.HandleFunc("PATCH /api/campaigns/{id}", s.updateCampaign)
 	mux.HandleFunc("GET /api/campaigns/{id}/incident-timeline.md", s.campaignIncidentTimeline)
+	mux.HandleFunc("GET /api/engagements/{id}/red-team-activities", s.listRedTeamActivities)
+	mux.HandleFunc("POST /api/engagements/{id}/red-team-activities", s.createRedTeamActivity)
+	mux.HandleFunc("GET /api/red-team/arsenal", s.listRedTeamArsenal)
+	mux.HandleFunc("GET /api/red-team/arsenal/{slug}", s.getRedTeamArsenalItem)
+	mux.HandleFunc("GET /api/red-team/arsenal/{slug}/playbook.md", s.redTeamArsenalPlaybook)
+	mux.HandleFunc("GET /api/red-team/templates", s.listRedTeamTemplates)
+	mux.HandleFunc("POST /api/engagements/{id}/arsenal/{slug}/enable", s.enableArsenalTool)
+	mux.HandleFunc("POST /api/red-team-activities/plan", s.planRedTeamActivity)
+	mux.HandleFunc("GET /api/red-team-activities/{id}", s.getRedTeamActivity)
+	mux.HandleFunc("PATCH /api/red-team-activities/{id}", s.updateRedTeamActivity)
+	mux.HandleFunc("DELETE /api/red-team-activities/{id}", s.deleteRedTeamActivity)
+	mux.HandleFunc("GET /api/red-team-activities/{id}/report.md", s.redTeamReportMarkdown)
+	mux.HandleFunc("GET /api/red-team-activities/{id}/runbook.md", s.redTeamRunbookMarkdown)
 	mux.HandleFunc("GET /api/tasks/{id}/incident-timeline.md", s.taskIncidentTimeline)
 	mux.HandleFunc("PATCH /api/nodes/{id}", s.updateNode)
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -205,6 +218,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/engagements/{id}/endpoints", s.listEndpoints)
 	mux.HandleFunc("POST /api/engagements/{id}/endpoints/import", s.importEndpoints)
 	mux.HandleFunc("GET /api/engagements/{id}/coverage-matrix", s.coverageMatrix)
+	mux.HandleFunc("POST /api/engagements/{id}/coverage/triage", s.triageCoverage)
 	mux.HandleFunc("POST /api/endpoints/{id}/tests", s.createEndpointTest)
 	mux.HandleFunc("POST /api/findings/{id}/verify", s.verifyFinding)
 	mux.HandleFunc("GET /api/findings/{id}/contributions", s.findingContributions)
@@ -252,6 +266,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/tool-calls", s.gateToolCall)
 	mux.HandleFunc("POST /api/tasks/{id}/browser-scope", s.browserScopeCheck)
 	mux.HandleFunc("GET /api/tasks/{id}/approvals", s.listTaskApprovals)
+	mux.HandleFunc("GET /api/tasks/{id}/agents", s.listTaskAgents)
+	mux.HandleFunc("PUT /api/tasks/{id}/agents", s.setTaskAgent)
 	mux.HandleFunc("GET /api/tasks/{id}/skills", s.taskSkills)
 	mux.HandleFunc("PUT /api/tasks/{id}/skills", s.taskSkills)
 	mux.HandleFunc("GET /api/tasks/{id}/session-debug", s.sessionDebug)

@@ -733,26 +733,31 @@ config. Every call goes through `POST /api/tasks/{id}/tool-calls`.
 
 ### Risk gate behavior
 
-For a manual task the gate applies scope first, then:
+The gate applies scope first, then the task mode:
 
-| Tool risk | Manual task | Full-auto task |
-|---|---|---|
-| safe | auto-approve (unless a deny rule matches) | auto-approve |
-| needs_approval | normal approval rules; default human | auto-approve |
-| destructive | **human required** (even a broad auto rule cannot bypass) | auto-approve |
-| custom MCP (default) | needs_approval → human unless reclassified | auto-approve |
+| Tool risk | Human (`manual`) | Semi-human (`semi`) | Full auto (`auto`) |
+|---|---|---|---|
+| safe | rules/internal only; otherwise human | auto-approve | auto-approve |
+| needs_approval | rules; otherwise human | rules; otherwise human | auto-approve |
+| destructive | **human required** | **human required** | auto-approve |
+| custom MCP (default) | rules; otherwise human | rules; otherwise human | auto-approve |
+| explicit deny rule | denied | denied | **bypassed** |
 
-Full-auto still denies out-of-scope targets; it only removes the approval pause.
-The decision reason reports `risk_tier:safe`, `risk_tier:destructive`,
-`task:full_auto`, or the normal rule name.
+Full-auto removes every approval pause, including explicit deny rules; the hard
+scope gate is still authoritative. A task linked to a red-team activity in
+Full auto promotes a draft/approved/paused activity to active (system
+authorization + default 7-phase plan if missing). The decision reason reports
+`risk_tier:safe`, `risk_tier:destructive`, `task:full_auto`, or the rule name.
 
 ## 2. Task approval mode
 
 `POST /api/tasks` accepts `"approval_mode": "manual" | "semi" | "auto"`
-(default `semi`). `manual` auto-approves only explicit rules/internal tools;
-`semi` also auto-approves safe registry tools; `auto` auto-approves everything
-(including opaque shell commands and destructive tools) while the scope gate is
-still enforced. `PATCH /api/tasks/{id}` accepts `approval_mode` too. The task response includes `approval_mode` and `tool_ids`. The UI
+(default `semi`). Human-facing aliases are normalized: `human` → `manual`,
+`semi-human`/`semi-auto` → `semi`, `full-auto`/`automatic` → `auto`.
+`manual` auto-approves only explicit rules/internal tools; `semi` also
+auto-approves safe registry tools; `auto` auto-approves everything (including
+opaque shell commands, destructive tools and deny rules) while the scope gate
+is still enforced. `PATCH /api/tasks/{id}` accepts `approval_mode` too. The task response includes `approval_mode` and `tool_ids`. The UI
 exposes a single Manual/Full automatic control and one “Create scan” button.
 There is no endpoint to change the mode of a running task.
 
@@ -900,9 +905,32 @@ denied `browser_scope_gate` approval row and an SSE `scope_violation` event.
 The bridge must abort the request on deny and fails closed if this callback is
 unavailable.
 
+## Agent Builder (2.3.5)
+
+`POST /api/helper` with `kind:"agent"` drafts a custom agent from the
+engagement's target context: scope, assets, endpoints/detected technologies,
+coverage counts, principals, findings, tasks, tools, skills and existing agents.
+The draft returns `name`, `base_role`, `system_prompt`, `tool_ids`, `skill_ids`,
+`rationale` and `target_summary`. The operator edits/refines and saves via
+`POST /api/agent-definitions`; nothing is active until saved. Saved agents can
+be attached to a task role with `PUT /api/tasks/{id}/agents`; at session start
+the orchestrator appends the prompt, intersects its tool subset with the task
+snapshot, and adds its skills. Scope and approval rules still apply.
+
 ## Phase 8c
 
-`POST /api/tasks/{id}/endpoints/import` imports endpoint records for the task's engagement (service/admin). Principals accept write-only `headers` and `token_storage_key`; responses expose `header_names` only. Human offense/DFIR session GET is redacted to cookie names/storage origins; service/admin receive state and static headers. Findings accept optional endpoint/method/path/param/vulnerability_class; the identity is persisted and exposed with the fingerprint. Evidence rows auto-create endpoints, a finding marks its endpoint × class × principal `tested_vulnerable`, and evidence `coverage:{vulnerability_class,result}` records `tested_clean`/`inconclusive`. The matrix always includes the unauthenticated identity, so NULL-principal tests count. `POST /api/findings/{id}/verify` accepts `{mode,principal_id,expect}`; attempts/verification fields are returned.
+`POST /api/tasks/{id}/endpoints/import` imports endpoint records for the task's engagement (service/admin). Principals accept write-only `headers` and `token_storage_key`; responses expose `header_names` only. Human offense/DFIR session GET is redacted to cookie names/storage origins; service/admin receive state and static headers. Findings accept optional endpoint/method/path/param/vulnerability_class; the identity is persisted and exposed with the fingerprint. Evidence rows auto-create endpoints, a finding marks its endpoint × class × principal `tested_vulnerable`, and evidence `coverage:{vulnerability_class,result}` records `tested_clean`/`inconclusive`. The matrix always includes the unauthenticated identity, so NULL-principal tests count.
+Coverage profiles: `quick` (6 classes), `standard` (12, default), `deep` (all 20).
+Task start triages clearly non-applicable cells; see `docs/COVERAGE_SPEED.md`.
+Canonical classes: `IDOR BFLA SQLi XSS SSRF business_logic auth_bypass injection_other
+path_traversal arbitrary_file_write file_upload command_injection information_disclosure
+XXE CSRF open_redirect SSTI NoSQLi LDAP_injection race_condition`; aliases such as
+`lfi`, `path-traversal`, `arbitrary-file-write`, `rce`, `cmdi`, `ssti` and `xxe` are
+canonicalized. `POST /api/findings/{id}/verify` accepts `{mode,principal_id,expect}`;
+attempts/verification fields are returned. Evidence URLs with deliberately
+malformed escapes (e.g. double-encoded traversal paths) are replayed through a
+raw HTTP/1.1 writer, string bodies are exact, and baseline normalization uses
+the recorded response content-type.
 
 ## Phase 8e-1a — server-side principal login
 

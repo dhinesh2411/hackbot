@@ -63,6 +63,7 @@ export default function TaskDetailPage() {
   const usage = useApi<UsageResponse>(id ? `/api/tasks/${id}/usage?_=${tick}` : null);
   const graph = useApi<Graph>(id ? `/api/tasks/${id}/graph?_=${tick}` : null);
   const oob = useApi<{ tokens: OOBToken[]; hits: OOBHit[] }>(id && canNote ? `/api/tasks/${id}/oob?_=${tick}` : null);
+  const redTeam = useApi<import("@/lib/types").RedTeamActivity>(task.data?.red_team_activity_id ? `/api/red-team-activities/${task.data.red_team_activity_id}` : null);
   const pending = useApi<ListResponse<{ id: string }>>(id ? `/api/approvals?status=pending&task_id=${id}&limit=100&_=${tick}` : null);
   const campaigns = useApi<ListResponse<Campaign>>("/api/campaigns?limit=100");
   const [notes, setNotes] = useState("");
@@ -208,11 +209,11 @@ export default function TaskDetailPage() {
             <Stat label="Status" value={<StatusPill status={task.data.status} />} sub={task.data.started_at ? `started ${fmtTime(task.data.started_at)}` : "not started"} />
             <Stat label="Approval mode" value={canWrite ? (
               <select value={approvalMode} onChange={e => saveApprovalMode(e.target.value)} aria-label="Approval mode">
-                <option value="manual">Manual</option>
-                <option value="semi">Semi automatic</option>
-                <option value="auto">Fully automatic</option>
+                <option value="manual">Human</option>
+                <option value="semi">Semi-human</option>
+                <option value="auto">Full auto</option>
               </select>
-            ) : <Pill tone={task.data.approval_mode === "auto" ? "warn" : task.data.approval_mode === "semi" ? "info" : "muted"}>{task.data.approval_mode === "auto" ? "full automatic" : task.data.approval_mode === "semi" ? "semi automatic" : "manual"}</Pill>} sub={task.data.approval_mode === "auto" ? "everything auto; scope still enforced" : task.data.approval_mode === "semi" ? "safe auto; risky + opaque shell need human" : "rules only; everything else needs human"} />
+            ) : <Pill tone={task.data.approval_mode === "auto" ? "warn" : task.data.approval_mode === "semi" ? "info" : "muted"}>{task.data.approval_mode === "auto" ? "full auto" : task.data.approval_mode === "semi" ? "semi-human" : "human"}</Pill>} sub={task.data.approval_mode === "auto" ? "nothing asks; activity auto-activates; scope still enforced" : task.data.approval_mode === "semi" ? "safe auto; risky + opaque shell need human" : "everything waits for a human unless a rule allows it"} />
             <Stat label="Toolset" value={(task.data.tool_ids || []).length} sub="snapshot at creation" />
             <Stat label="Budget" value={`${usage.data?.totals.tokens ?? task.data.tokens_used} / ${task.data.budget_tokens || "∞"} tok`}
               sub={<><Progress value={usage.data?.totals.tokens ?? task.data.tokens_used} max={task.data.budget_tokens || 0} /> {usage.data?.totals.turns ?? task.data.turns_used} / {task.data.budget_turns || "∞"} turns</>} />

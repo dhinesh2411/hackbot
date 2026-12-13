@@ -412,15 +412,15 @@ Recreation is safe with the UNC binds + named volumes in `deploy/docker-compose.
   If the bridge cannot reach the callback it fails closed (aborts).
 - Expect `hackbot_browser_request` rows with `scope_blocked` for redirects,
   subresources and click escapes; they are also `scope_violation` SSE events.
-- Full-auto does **not** auto-approve opaque `hackbot_run_command` calls:
-  `python3 poc.py`, interpreter commands, shell metacharacters and script files
-  wait for a human. Parsed simple in-scope commands still follow the normal
-  full-auto path.
+- Full-auto **never prompts**: opaque `hackbot_run_command` calls, destructive
+  tools and explicit deny rules are all auto-approved. The hard scope gate still
+  runs for every parseable network target. Human/Semi-human modes still require
+  a person for opaque shell commands.
 
 ## Migration 0018 deployment runbook
 
-> **Status 2026-12-09:** migrations through 0022 are applied; live Hackbot is
-> 2.3.0 and passed the 32-check smoke plus the 17-check UI smoke. The Docker Desktop WSL bind-mount failure seen
+> **Status 2026-12-13:** migrations through 0029 are applied; live Hackbot is
+> 2.3.13 and passed the 32-check smoke plus the 20-check UI smoke. The Docker Desktop WSL bind-mount failure seen
 > during the deploy (POSIX `/home/kali/...` sources arriving as empty
 > root-owned overlays) is fixed by mounting the host paths via their
 > `\\wsl.localhost\kali-linux\home\kali` UNC form, with mutable opencode state
@@ -457,8 +457,9 @@ unapplied.
      "select version from schema_migrations order by version desc limit 1;"
    ```
    The latest value must be at least `0018_phase8e_auth_sessions.sql`; the
-   current head is `0022_phase9_finding_report_fields.sql` (0019–0021 add
-   internal tool rules/OOB tables, 0022 adds CVSS/VRT/CWE/remediation).
+   current head is `0027_phase9f_redteam_internal_rule.sql` (0019–0027 add
+   internal tool rules/OOB tables, report fields, approval/coverage, bounty
+   tools, custom task agents, red-team activities and the arsenal tool rule).
 5. **Start/deploy the new binary**
    - Start the service and confirm `/api/healthz` and `/api/version`.
 6. **Smoke**
@@ -477,7 +478,7 @@ unapplied.
 
 ### Notes
 
-- Migrations through 0022 are applied on the live database; keep this section
+- Migrations through 0027 are applied on the live database; keep this section
   as the rollback/deploy reference for older 2.1.x installs.
 - Never run the new binary before step 3 completes.
 
@@ -485,12 +486,13 @@ unapplied.
 
 ### Approval modes and Coverage Matrix (2.3.1)
 
-- `manual`: only explicit approval rules (safe HTTP reads, internal tools) auto-approve.
-- `semi`: safe registry tools auto-approve; `needs_approval`/destructive tools and opaque
+- `manual` (Human): only explicit approval rules (safe HTTP reads, internal tools) auto-approve.
+- `semi` (Semi-human): safe registry tools auto-approve; `needs_approval`/destructive tools and opaque
   `run_command` wait for a human.
-- `auto`: every tool auto-approves, including opaque shell commands and destructive tools.
-  The hard scope gate still runs; use this only when you accept that shell commands can
-  reach beyond the parsed target.
+- `auto` (Full auto): every tool auto-approves, including opaque shell commands,
+  destructive tools and explicit deny rules. The hard scope gate still runs; use this
+  only when you accept that shell commands can reach beyond the parsed target. Full
+  auto also auto-activates a linked draft/approved/paused red-team activity.
 - Switch modes at task creation or with the task-detail selector / `PATCH /api/tasks/{id}`;
   existing `manual` tasks were migrated to `semi` to preserve their old safe-auto behavior.
 - Coverage Matrix: evidence auto-registers its endpoint; a finding marks its

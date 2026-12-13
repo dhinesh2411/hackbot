@@ -11,6 +11,7 @@ import { Button, Card, ErrorBox, EmptyState, Field, Loading, PageHeader, Pill, S
 export default function EngagementsPage() {
   const { engagements, selected, selectedId, select, refresh, loading, error: listError } = useEngagement();
   const [name, setName] = useState("");
+  const [coverageProfile, setCoverageProfile] = useState<"quick" | "standard" | "deep">("standard");
   const [createRules, setCreateRules] = useState<ScopeRules>({});
   const [createValid, setCreateValid] = useState(false);
   const [editRules, setEditRules] = useState<ScopeRules>({});
@@ -32,7 +33,10 @@ export default function EngagementsPage() {
   );
 
   useEffect(() => {
-    if (selected) setEditRules((selected.scope_rules || {}) as ScopeRules);
+    if (selected) {
+      setEditRules((selected.scope_rules || {}) as ScopeRules);
+      setCoverageProfile(selected.coverage_profile || "standard");
+    }
   }, [selected]);
 
   const create = async (e: React.FormEvent) => {
@@ -40,7 +44,7 @@ export default function EngagementsPage() {
     setCreateError(""); setCreating(true);
     if (!createValid) { setCreateError("Add at least one valid include scope row (default deny)."); setCreating(false); return; }
     try {
-      const eng = await api<Engagement>("/api/engagements", jsonInit("POST", { name, scope_rules: createRules }));
+      const eng = await api<Engagement>("/api/engagements", jsonInit("POST", { name, scope_rules: createRules, coverage_profile: coverageProfile }));
       select(eng.id);
       refresh();
       setName("");
@@ -54,7 +58,7 @@ export default function EngagementsPage() {
     setSaveError(""); setSaving(true);
     if (!editValid) { setSaveError("Add at least one valid include scope row (default deny)."); setSaving(false); return; }
     try {
-      await api(`/api/engagements/${selected.id}`, jsonInit("PATCH", { scope_rules: editRules }));
+      await api(`/api/engagements/${selected.id}`, jsonInit("PATCH", { scope_rules: editRules, coverage_profile: coverageProfile }));
       refresh();
     } catch (e) { setSaveError(errMessage(e)); }
     finally { setSaving(false); }
@@ -97,6 +101,13 @@ export default function EngagementsPage() {
           <h2>New engagement</h2>
           <form className="stack" onSubmit={create}>
             <Field label="Name"><input value={name} onChange={e => setName(e.target.value)} placeholder="ACME internal Q4" required /></Field>
+            <Field label="Coverage profile" hint="quick = 6 classes, standard = 12, deep = all 20. Use quick for a short event window.">
+              <select value={coverageProfile} onChange={e => setCoverageProfile(e.target.value as "quick" | "standard" | "deep")}>
+                <option value="quick">quick — 6 classes</option>
+                <option value="standard">standard — 12 classes</option>
+                <option value="deep">deep — 20 classes</option>
+              </select>
+            </Field>
             <div className="field"><span>Scope</span>
               <div className="row" style={{ marginBottom: 8 }}><input value={aiScopeDesc} onChange={e => setAiScopeDesc(e.target.value)} placeholder="AI draft scope: describe targets, e.g. lab at 127.0.0.1:18080 excluding /admin" style={{ flex: 1 }} /><Button type="button" variant="ghost" onClick={draftScope} disabled={aiScopeBusy || !aiScopeDesc.trim()}>{aiScopeBusy ? "Drafting…" : "AI draft scope"}</Button></div>
               <ScopeEditor key={`create-scope-${scopeDraftKey}`} initial={scopeDraft || undefined} onChange={(r, ok) => { setCreateRules(r); setCreateValid(ok); }} />
@@ -117,7 +128,7 @@ export default function EngagementsPage() {
                 <tbody>
                   {engagements.map(e => (
                     <tr key={e.id} style={e.id === selectedId ? { background: "var(--selected)" } : undefined}>
-                      <td><strong>{e.name}</strong><div className="muted mono small">{e.id.slice(0, 8)}</div></td>
+                      <td><strong>{e.name}</strong><div className="muted mono small">{e.id.slice(0, 8)} · {e.coverage_profile || "standard"}</div></td>
                       <td className="muted">{scopeSummary(e.scope_rules)}</td>
                       <td className="muted small">{fmtTime(e.created_at)}</td>
                       <td className="right"><Button variant={e.id === selectedId ? "primary" : "ghost"} className="btn-sm" onClick={() => select(e.id)}>{e.id === selectedId ? "Selected" : "Select"}</Button></td>
@@ -146,8 +157,15 @@ export default function EngagementsPage() {
           <div className="grid grid-2">
             <Card>
               <h2>Scope rules</h2>
+              <Field label="Coverage profile" hint="Controls how many classes the Coverage Matrix counts. Findings/evidence can still use any canonical class.">
+                <select value={coverageProfile} onChange={e => setCoverageProfile(e.target.value as "quick" | "standard" | "deep")}>
+                  <option value="quick">quick — 6 classes (fastest)</option>
+                  <option value="standard">standard — 12 classes</option>
+                  <option value="deep">deep — 20 classes</option>
+                </select>
+              </Field>
               <ScopeEditor key={selected.id} initial={selected.scope_rules as ScopeRules} onChange={(r, ok) => { setEditRules(r); setEditValid(ok); }} />
-              <div className="row" style={{ marginTop: 10 }}><Button onClick={saveScope} disabled={saving || !editValid}>{saving ? "Saving…" : "Save scope"}</Button></div>
+              <div className="row" style={{ marginTop: 10 }}><Button onClick={saveScope} disabled={saving || !editValid}>{saving ? "Saving…" : "Save scope & profile"}</Button></div>
               {saveError ? <ErrorBox message={saveError} /> : null}
             </Card>
             <Card>

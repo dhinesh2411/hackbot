@@ -36,7 +36,9 @@ export default function AgentsPage() {
   const [agentTools, setAgentTools] = useState<string[]>([]);
   const [agentSkills, setAgentSkills] = useState<string[]>([]);
   const [agentNotice, setAgentNotice] = useState("");
+  const [agentFeedback, setAgentFeedback] = useState("");
   const [agentBusy, setAgentBusy] = useState(false);
+  const taskAgents = useApi<{ items: Record<string, AgentDefinition> }>(taskId ? `/api/tasks/${taskId}/agents` : null);
 
   useEffect(() => {
     if (!taskId && tasks.data?.items?.length) setTaskId(tasks.data.items[0].id);
@@ -92,10 +94,33 @@ export default function AgentsPage() {
     if (!agentDesc.trim()) return;
     setAgentBusy(true); setError(""); setAgentNotice("");
     try {
-      const out = await api<{ text: string; error?: string; draft?: { name?: string; base_role?: string; system_prompt?: string; tool_ids?: string[]; skill_ids?: string[] } }>("/api/helper", jsonInit("POST", { engagement_id: selected?.id, task_id: taskId || undefined, message: agentDesc, kind: "agent" }));
+      const out = await api<{ text: string; error?: string; draft?: { name?: string; base_role?: string; system_prompt?: string; tool_ids?: string[]; skill_ids?: string[]; rationale?: string; target_summary?: string } }>("/api/helper", jsonInit("POST", { engagement_id: selected?.id, task_id: taskId || undefined, message: agentDesc, kind: "agent" }));
       const d = out.draft;
       if (d) { setAgentName(d.name || "custom-agent"); setAgentRole(d.base_role || "worker"); setAgentPrompt(d.system_prompt || ""); setAgentTools(d.tool_ids || []); setAgentSkills(d.skill_ids || []); }
-      setAgentNotice(out.error || out.text || "AI draft filled the form. Review and save; nothing is active until you save.");
+      setAgentNotice([out.error, d?.rationale, out.text].filter(Boolean).join(" · ") || "AI draft filled the form. Review, refine, and save; nothing is active until you save.");
+    } catch (e) { setError(errMessage(e)); }
+    finally { setAgentBusy(false); }
+  };
+  const refineAgent = async () => {
+    if (!agentFeedback.trim()) return;
+    setAgentBusy(true); setError(""); setAgentNotice("");
+    try {
+      const current = { name: agentName, base_role: agentRole, system_prompt: agentPrompt, tool_ids: agentTools, skill_ids: agentSkills };
+      const message = `Objective: ${agentDesc}\nCurrent draft: ${JSON.stringify(current)}\nOperator feedback: ${agentFeedback}\nRevise the draft using the same target context; return the same JSON shape.`;
+      const out = await api<{ text: string; error?: string; draft?: { name?: string; base_role?: string; system_prompt?: string; tool_ids?: string[]; skill_ids?: string[]; rationale?: string; target_summary?: string } }>("/api/helper", jsonInit("POST", { engagement_id: selected?.id, task_id: taskId || undefined, message, kind: "agent" }));
+      const d = out.draft;
+      if (d) { setAgentName(d.name || agentName); setAgentRole(d.base_role || agentRole); setAgentPrompt(d.system_prompt || agentPrompt); setAgentTools(d.tool_ids || agentTools); setAgentSkills(d.skill_ids || agentSkills); }
+      setAgentNotice([out.error, d?.rationale, out.text].filter(Boolean).join(" · ") || "Refined. Review and save.");
+    } catch (e) { setError(errMessage(e)); }
+    finally { setAgentBusy(false); }
+  };
+  const applyAgent = async (a: AgentDefinition) => {
+    if (!taskId) { setAgentNotice("Select a task first, then use the agent."); return; }
+    setAgentBusy(true); setError(""); setAgentNotice("");
+    try {
+      await api(`/api/tasks/${taskId}/agents`, jsonInit("PUT", { role: a.base_role, agent_definition_id: a.id }));
+      taskAgents.refresh();
+      setAgentNotice(`Attached “${a.name}” to the ${a.base_role} role of task ${taskId.slice(0, 8)}. Start the task when ready; human approval is still required by its approval mode.`);
     } catch (e) { setError(errMessage(e)); }
     finally { setAgentBusy(false); }
   };
@@ -188,8 +213,9 @@ export default function AgentsPage() {
             </Card>
             <Card>
               <h2>Create agent with AI</h2>
-              <p className="muted small">Describe a role/goal. The helper drafts a name, base role, prompt, tool subset and skill list; review/edit and save separately. Nothing is active until you save.</p>
+              <p className="muted small">Describe a role/goal. The helper reads the selected engagement’s assets, endpoints, detected technologies, findings, tools and skills, then drafts a name, base role, prompt, tool subset and skill list. Review, refine, and save; nothing is active until you save.</p>
               <div className="row"><input value={agentDesc} onChange={e => setAgentDesc(e.target.value)} placeholder="worker focused on JS source maps and secret extraction" style={{ flex: 1 }} /><Button variant="ghost" onClick={draftAgent} disabled={agentBusy || !agentDesc.trim()}>AI draft agent</Button></div>
+              <div className="row" style={{ marginTop: 8 }}><input value={agentFeedback} onChange={e => setAgentFeedback(e.target.value)} placeholder="Optional feedback to refine the draft (e.g. focus on authenticated IDOR, drop brute force)" style={{ flex: 1 }} /><Button variant="ghost" onClick={refineAgent} disabled={agentBusy || !agentFeedback.trim()}>Refine draft</Button></div>
               {agentNotice ? <div className="notice">{agentNotice}</div> : null}
               <div className="form-grid" style={{ marginTop: 10 }}>
                 <Field label="Name"><input value={agentName} onChange={e => setAgentName(e.target.value)} /></Field>
@@ -198,13 +224,20 @@ export default function AgentsPage() {
               <Field label="System prompt"><textarea rows={6} value={agentPrompt} onChange={e => setAgentPrompt(e.target.value)} /></Field>
               <Field label="Tools draft (IDs)"><input value={agentTools.join(", ")} onChange={e => setAgentTools(e.target.value.split(/[,\s]+/).filter(Boolean))} /></Field>
               <div className="field"><span>Skills</span><div className="row">{(skills.data?.items || []).map(s => <label key={s.id} className="checkline"><input type="checkbox" checked={agentSkills.includes(s.id)} onChange={() => setAgentSkills(prev => prev.includes(s.id) ? prev.filter(x => x !== s.id) : [...prev, s.id])} /> {s.name}</label>)}</div></div>
-              <div className="row" style={{ marginTop: 8 }}><Button onClick={saveAgent} disabled={agentBusy || !agentName.trim()}>Save custom agent</Button><span className="muted small">Draft-then-confirm; no auto-save.</span></div>
+              <div className="row" style={{ marginTop: 8 }}><Button onClick={saveAgent} disabled={agentBusy || !agentName.trim()}>Save custom agent</Button><span className="muted small">Draft-then-confirm; no auto-save. After saving, attach it to a task below.</span></div>
             </Card>
           </div>
           <Card>
             <h2>Custom agents</h2>
             {customAgents.loading ? <Loading /> : null}
-            {!customAgents.loading && (customAgents.data?.items || []).length === 0 ? <p className="muted small">No saved custom agents.</p> : <div className="table-wrap"><table><thead><tr><th>Name</th><th>Base role</th><th>Tools</th><th>Skills</th><th>Updated</th><th></th></tr></thead><tbody>{(customAgents.data?.items || []).map(a => <tr key={a.id}><td><strong>{a.name}</strong></td><td>{a.base_role}</td><td>{a.tool_ids.length}</td><td>{a.skill_ids.length}</td><td className="muted small">{fmtTime(a.updated_at)}</td><td>{canWrite ? <Button variant="ghost" className="btn-sm" onClick={() => removeAgent(a)}>delete</Button> : null}</td></tr>)}</tbody></table></div>}
+            {!customAgents.loading && (customAgents.data?.items || []).length === 0 ? <p className="muted small">No saved custom agents.</p> : <div className="table-wrap"><table><thead><tr><th>Name</th><th>Base role</th><th>Tools</th><th>Skills</th><th>Updated</th><th></th></tr></thead><tbody>{(customAgents.data?.items || []).map(a => <tr key={a.id}><td><strong>{a.name}</strong></td><td>{a.base_role}</td><td>{a.tool_ids.length}</td><td>{a.skill_ids.length}</td><td className="muted small">{fmtTime(a.updated_at)}</td><td>{canWrite ? <span className="row" style={{ gap: 6 }}><Button variant="ghost" className="btn-sm" onClick={() => applyAgent(a)} disabled={agentBusy || !taskId}>Use in task</Button><Button variant="ghost" className="btn-sm" onClick={() => removeAgent(a)}>delete</Button></span> : null}</td></tr>)}</tbody></table></div>}
+          </Card>
+          <Card>
+            <h2>Task agent attachments</h2>
+            <p className="muted small">Select a task above, then “Use in task” on a saved custom agent. The prompt/tools/skills apply when that task starts its next session; the tool subset is intersected with the task’s tool snapshot, so enable needed tools on the engagement before creating the task. Scope and approval rules still apply.</p>
+            {!taskId ? <p className="muted small">No task selected.</p> : taskAgents.data && Object.keys(taskAgents.data.items || {}).length > 0 ? (
+              <div className="table-wrap"><table><thead><tr><th>Role</th><th>Agent</th><th>Tools</th><th>Skills</th></tr></thead><tbody>{Object.entries(taskAgents.data.items).map(([role, a]) => <tr key={role}><td>{role}</td><td><strong>{a.name}</strong></td><td>{a.tool_ids.length}</td><td>{a.skill_ids.length}</td></tr>)}</tbody></table></div>
+            ) : <p className="muted small">No custom agent attached to this task yet.</p>}
           </Card>
         </>
       ) : <Loading />}

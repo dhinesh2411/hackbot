@@ -518,6 +518,9 @@ async function recordFinding(input) {
       if (h1.res.ok && h1.body && h1.body.enabled) duplicates = h1.body.items || []
     } catch {}
     const out = { finding_id: findingId, severity, evidence_id: evidenceId || null, possible_duplicates: duplicates }
+    if (SEVERITY_RANK[severity] >= SEVERITY_RANK["high"]) {
+      out.next_step = "call hackbot_verify_finding with this finding_id before removing the shell/upload/artifact it needs"
+    }
     await finish(g.toolCallId, "completed", out, "", evidenceId)
     return { content: JSON.stringify(out) }
   } catch (e) {
@@ -586,6 +589,47 @@ async function h1Search(input) {
     if (!r.res.ok) throw new Error("h1_search failed: " + r.text)
     await finish(g.toolCallId, "completed", r.body, "", null)
     return { content: JSON.stringify(r.body) }
+  } catch (e) {
+    await finish(g.toolCallId, "failed", null, String(e && e.message ? e.message : e))
+    throw e
+  }
+}
+
+async function redTeamArsenal(input) {
+  const query = String(input.query || "").trim()
+  const limit = Math.min(Math.max(Number(input.limit) || 8, 1), 20)
+  const phase = String(input.phase || "").trim()
+  const qs = new URLSearchParams({ limit: String(limit) })
+  if (query) qs.set("q", query)
+  if (phase) qs.set("phase", phase)
+  if (input.native === true) qs.set("native", "1")
+  const g = await gate("hackbot_redteam_arsenal", { query, phase, limit })
+  try {
+    const r = await apiFetch("/api/red-team/arsenal?" + qs.toString())
+    if (!r.res.ok) throw new Error("redteam_arsenal failed: " + r.text)
+    const items = ((r.body && r.body.items) || []).map((it) => ({
+      slug: it.slug, name: it.name, phase: it.phase, kind: it.kind,
+      adapter: it.adapter, tool_slug: it.tool_slug, risk_tier: it.risk_tier,
+      description: it.description, techniques: it.techniques, url: it.url,
+    }))
+    const out = { total: r.body.total, items }
+    await finish(g.toolCallId, "completed", { count: items.length }, "", null)
+    return { content: JSON.stringify(out) }
+  } catch (e) {
+    await finish(g.toolCallId, "failed", null, String(e && e.message ? e.message : e))
+    throw e
+  }
+}
+
+async function redTeamPlaybook(input) {
+  const slug = String(input.slug || "").trim().toLowerCase()
+  if (!slug) throw new Error("redteam_playbook: slug is required")
+  const g = await gate("hackbot_redteam_playbook", { slug })
+  try {
+    const r = await apiFetch("/api/red-team/arsenal/" + encodeURIComponent(slug) + "/playbook.md?task_id=" + TASK_ID)
+    if (!r.res.ok) throw new Error("redteam_playbook failed: " + r.text)
+    await finish(g.toolCallId, "completed", { slug, chars: r.text.length }, "", null)
+    return { content: r.text }
   } catch (e) {
     await finish(g.toolCallId, "failed", null, String(e && e.message ? e.message : e))
     throw e
@@ -1025,7 +1069,7 @@ export default Plugin.define({
     await ctx.tool.transform((editor) => {
       if (!DISABLE_HTTP_SHELL) editor.add({
         name: "hackbot_http_request",
-        description: "Perform an HTTP request through the Hackbot scope/approval gate. Returns {status,headers,body,evidence_id}. Use this for ALL HTTP traffic; include evidence_id when recording a finding. Supports multipart/form-data via {multipart:{fields,files:[{field,filename,content_b64,content_type}]}} (max 5 MiB total). After testing a vulnerability class clean, pass vulnerability_class + coverage_result=tested_clean so the Coverage Matrix updates.",
+        description: "Perform an HTTP request through the Hackbot scope/approval gate. Returns {status,headers,body,evidence_id}. Use this for ALL HTTP traffic; include evidence_id when recording a finding. Supports multipart/form-data via {multipart:{fields,files:[{field,filename,content_b64,content_type}]}} (max 5 MiB total). After testing a vulnerability class clean, pass vulnerability_class + coverage_result=tested_clean so the Coverage Matrix updates. Canonical classes: IDOR, BFLA, SQLi, XSS, SSRF, business_logic, auth_bypass, injection_other, path_traversal, arbitrary_file_write, file_upload, command_injection, information_disclosure, XXE, CSRF, open_redirect, SSTI, NoSQLi, LDAP_injection, race_condition (aliases accepted). PUT/write/upload/DELETE tests must use a unique filename and must not target an existing path.",
         input: {
           type: "object",
           properties: {
@@ -1054,7 +1098,7 @@ export default Plugin.define({
               },
               additionalProperties: false,
             },
-            vulnerability_class: { type: "string" },
+            vulnerability_class: { type: "string", description: "Canonical Coverage Matrix class or accepted alias (e.g. path-traversal, arbitrary-file-write, rce, lfi, ssti)." },
             coverage_result: { type: "string", enum: ["tested_clean", "tested_vulnerable", "inconclusive"] },
             auto_login: { type: "boolean" },
             retry_on_auth: { type: "boolean" },
@@ -1172,6 +1216,34 @@ export default Plugin.define({
           execute: h1Search,
         })
         editor.add({
+          name: "hackbot_redteam_arsenal",
+          description: "Search the bundled red-team arsenal (1,000+ entries from Awesome Red Team Operations). Use before choosing a tool or technique. Read-only; returns slug/name/phase/kind/adapter/tool_slug/risk/description/techniques/url. Then call hackbot_redteam_playbook with a slug.",
+          input: {
+            type: "object",
+            properties: {
+              query: { type: "string" },
+              phase: { type: "string" },
+              limit: { type: "number" },
+              native: { type: "boolean" },
+            },
+            additionalProperties: false,
+          },
+          options: { codemode: false },
+          execute: redTeamArsenal,
+        })
+        editor.add({
+          name: "hackbot_redteam_playbook",
+          description: "Return the authorized, target-aware playbook for a red-team arsenal slug: scope/ROE, pre-flight, least-invasive steps, evidence/reporting and stop conditions. Read-only planning; it does not execute the tool.",
+          input: {
+            type: "object",
+            properties: { slug: { type: "string" } },
+            required: ["slug"],
+            additionalProperties: false,
+          },
+          options: { codemode: false },
+          execute: redTeamPlaybook,
+        })
+        editor.add({
           name: "hackbot_oob",
           description: "Out-of-band HTTP callback collector (HTTP only, no DNS). action=new mints a unique callback URL to hand to a blind SSRF/XXE/RCE target; action=list returns tokens and recent hits; action=evidence (hit_id) turns a hit into evidence_id for a finding.",
           input: {
@@ -1204,7 +1276,7 @@ export default Plugin.define({
         })
         editor.add({
           name: "hackbot_verify_finding",
-          description: "Run the fixed 2-of-2 verifier for a finding through the gate.",
+          description: "Run the fixed 2-of-2 verifier for a finding through the gate. For high/critical findings, verify BEFORE removing the shell/upload/artifact the verifier needs.",
           input: { type: "object", properties: { finding_id: { type: "string" }, principal_id: { type: "string" }, expect: { type: "string", enum: ["same","different"] }, mode: { type: "string", enum: ["normalized","exact","status"] } }, required: ["finding_id"], additionalProperties: false },
           options: { codemode: false },
           execute: async (input) => {

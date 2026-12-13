@@ -115,6 +115,22 @@ func (m *Manager) runSession(ctx context.Context, req sessionRequest) (sessionOu
 		setupErr = fmt.Errorf("load task tools: %w", err)
 		return out, setupErr
 	}
+	taskAgent, _ := m.store.GetTaskAgent(ctx, req.Task.ID, string(req.Role))
+	if taskAgent != nil {
+		if ids := store.ParseToolIDs(taskAgent.ToolIDs); len(ids) > 0 {
+			allowed := make(map[uuid.UUID]bool, len(ids))
+			for _, id := range ids {
+				allowed[id] = true
+			}
+			filtered := toolDefs[:0]
+			for _, td := range toolDefs {
+				if allowed[td.ID] {
+					filtered = append(filtered, td)
+				}
+			}
+			toolDefs = filtered
+		}
+	}
 	toolSpecs := make([]opencode.ToolSpec, 0, len(toolDefs))
 	for _, td := range toolDefs {
 		if td.OpenCodeName == "" {
@@ -137,7 +153,43 @@ func (m *Manager) runSession(ctx context.Context, req sessionRequest) (sessionOu
 		setupErr = fmt.Errorf("load task skills: %w", err)
 		return out, setupErr
 	}
+	if taskAgent != nil {
+		seen := make(map[uuid.UUID]bool, len(skills))
+		for _, sk := range skills {
+			seen[sk.ID] = true
+		}
+		for _, sid := range store.ParseToolIDs(taskAgent.SkillIDs) {
+			if seen[sid] {
+				continue
+			}
+			sk, err := m.store.GetSkill(ctx, sid)
+			if err == nil && sk.Enabled {
+				skills = append(skills, *sk)
+				seen[sid] = true
+			}
+		}
+	}
 	systemPrompt := req.SystemPrompt
+	if taskAgent != nil && strings.TrimSpace(taskAgent.SystemPrompt) != "" {
+		systemPrompt += "\n\n## Custom agent: " + taskAgent.Name + "\n" + taskAgent.SystemPrompt
+	}
+	if req.Task.RedTeamActivityID != nil {
+		if act, aerr := m.store.GetRedTeamActivity(ctx, *req.Task.RedTeamActivityID); aerr == nil {
+			systemPrompt += "\n\n## Red-team activity: " + act.Name +
+				"\nStatus: " + act.Status + "\nObjective: " + act.Objective
+			if act.AdversaryProfile != "" {
+				systemPrompt += "\nAdversary profile: " + act.AdversaryProfile
+			}
+			if act.RulesOfEngagement != "" {
+				systemPrompt += "\nRules of engagement: " + act.RulesOfEngagement
+			}
+			if len(act.Phases) > 0 && string(act.Phases) != "[]" {
+				systemPrompt += "\nPhase plan (JSON): " + string(act.Phases)
+			}
+			systemPrompt += "\nStay inside the scope and ROE above. Tag findings and graph nodes with the ATT&CK technique IDs from the phase you are executing; do not claim a technique without evidence."
+			systemPrompt += "\nThe phase plan can include arsenal tool slugs. Use hackbot_redteam_arsenal to look up an entry and hackbot_redteam_playbook for its authorized runbook. A native slug is executable only when its registry tool is enabled in this task's toolset; external slugs require an isolated adapter and must never be installed at runtime."
+		}
+	}
 	skillFiles := make([]opencode.SkillFile, 0, len(skills))
 	skillDebug := make([]map[string]any, 0, len(skills))
 	for _, sk := range skills {
@@ -154,8 +206,13 @@ func (m *Manager) runSession(ctx context.Context, req sessionRequest) (sessionOu
 		skillFiles = append(skillFiles, opencode.SkillFile{Name: sk.Name, Description: sk.Description, Content: sk.Content, Files: files})
 		skillDebug = append(skillDebug, map[string]any{"id": sk.ID, "name": sk.Name, "source": sk.Source})
 	}
+	agentName := ""
+	if taskAgent != nil {
+		agentName = taskAgent.Name
+	}
 	m.log.Info("session registry", "task_id", req.Task.ID, "role", string(req.Role),
-		"tools", len(toolSpecs), "mcp", len(mcpSpecs), "skills", len(skills), "browser_env", m.cfg.BrowserURL != "")
+		"tools", len(toolSpecs), "mcp", len(mcpSpecs), "skills", len(skills), "agent", agentName,
+		"browser_env", m.cfg.BrowserURL != "")
 	cfgBytes, err := opencode.Render(opencode.RenderOptions{
 		Agents: []opencode.AgentSpec{{
 			Agent:         req.Agent,

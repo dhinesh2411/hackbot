@@ -9,6 +9,8 @@ func TestCoverageAutoUpdate(t *testing.T) {
 	e := newEnv(t)
 	eng := makeEngagement(t, e, "coverage-auto")
 	defer e.expect(http.MethodDelete, "/api/engagements/"+eng+"?confirm=true", nil, http.StatusNoContent)
+	// This test exercises the full class set.
+	e.expect(http.MethodPatch, "/api/engagements/"+eng, map[string]any{"coverage_profile": "deep"}, http.StatusOK)
 	task := str(e.expect(http.MethodPost, "/api/tasks", map[string]any{
 		"engagement_id": eng, "goal": "coverage auto", "approval_mode": "semi",
 	}, http.StatusCreated)["id"])
@@ -34,6 +36,22 @@ func TestCoverageAutoUpdate(t *testing.T) {
 		"response": map[string]any{"status": 403},
 	}, http.StatusCreated)
 
+	// Extended classes and aliases are accepted and canonicalized.
+	e.expect(http.MethodPost, "/api/evidence", map[string]any{
+		"task_id": task, "method": "PUT", "url": "https://app.example.com/uploads/shell.jsp/",
+		"source":   "tool",
+		"coverage": map[string]any{"vulnerability_class": "arbitrary-file-write", "result": "tested_clean"},
+		"request":  map[string]any{"method": "PUT", "url": "https://app.example.com/uploads/shell.jsp/"},
+		"response": map[string]any{"status": 201},
+	}, http.StatusCreated)
+	e.expect(http.MethodPost, "/api/evidence", map[string]any{
+		"task_id": task, "method": "GET", "url": "https://app.example.com/download?file=..%2F..%2Fetc%2Fpasswd",
+		"source":   "tool",
+		"coverage": map[string]any{"vulnerability_class": "path-traversal", "result": "tested_clean"},
+		"request":  map[string]any{"method": "GET", "url": "https://app.example.com/download?file=..%2F..%2Fetc%2Fpasswd"},
+		"response": map[string]any{"status": 403},
+	}, http.StatusCreated)
+
 	// A finding marks its endpoint × class × principal as vulnerable and the
 	// finding keeps its endpoint identity for reports/API reads.
 	f := e.expect(http.MethodPost, "/api/findings", map[string]any{
@@ -50,7 +68,7 @@ func TestCoverageAutoUpdate(t *testing.T) {
 
 	m := e.expect(http.MethodGet, "/api/engagements/"+eng+"/coverage-matrix", nil, http.StatusOK)
 	tests, _ := m["tests"].([]any)
-	var cleanIDOR, vulnXSS bool
+	var cleanIDOR, vulnXSS, writeClean, traversalClean bool
 	for _, raw := range tests {
 		tt := obj(raw)
 		if str(tt["vulnerability_class"]) == "IDOR" && str(tt["result"]) == "tested_clean" {
@@ -59,14 +77,27 @@ func TestCoverageAutoUpdate(t *testing.T) {
 		if str(tt["vulnerability_class"]) == "XSS" && str(tt["result"]) == "tested_vulnerable" {
 			vulnXSS = true
 		}
+		if str(tt["vulnerability_class"]) == "arbitrary_file_write" && str(tt["result"]) == "tested_clean" {
+			writeClean = true
+		}
+		if str(tt["vulnerability_class"]) == "path_traversal" && str(tt["result"]) == "tested_clean" {
+			traversalClean = true
+		}
 	}
-	if !cleanIDOR || !vulnXSS {
-		t.Fatalf("coverage tests missing cleanIDOR=%v vulnXSS=%v: %v", cleanIDOR, vulnXSS, tests)
+	if !cleanIDOR || !vulnXSS || !writeClean || !traversalClean {
+		t.Fatalf("coverage tests missing cleanIDOR=%v vulnXSS=%v write=%v traversal=%v: %v",
+			cleanIDOR, vulnXSS, writeClean, traversalClean, tests)
 	}
 
 	detail := e.expect(http.MethodGet, "/api/tasks/"+task, nil, http.StatusOK)
-	// 1 endpoint × 8 classes × 1 unauthenticated identity.
-	if num(detail["matrix_total"]) != 8 || num(detail["matrix_tested"]) < 2 {
-		t.Fatalf("task matrix = total %v tested %v", detail["matrix_total"], detail["matrix_tested"])
+	epsNow := e.expect(http.MethodGet, "/api/engagements/"+eng+"/endpoints", nil, http.StatusOK)
+	classes := len(m["classes"].([]any))
+	if classes < 20 {
+		t.Fatalf("coverage class list not expanded: %d", classes)
+	}
+	wantTotal := classes * num(epsNow["total"])
+	if num(detail["matrix_total"]) != wantTotal || num(detail["matrix_tested"]) < 4 {
+		t.Fatalf("task matrix = total %v want %v classes %v endpoints %v tested %v",
+			detail["matrix_total"], wantTotal, classes, num(epsNow["total"]), detail["matrix_tested"])
 	}
 }

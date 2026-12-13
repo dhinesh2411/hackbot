@@ -2,7 +2,7 @@ SHELL := /bin/bash
 BIN   := bin/hackbot
 PKGS  := ./...
 
-.PHONY: build run web test test-unit vet fmt tidy migrate smoke seed clean bridge bridge-stop ui-smoke backup
+.PHONY: build run web test test-unit vet fmt tidy migrate smoke seed clean bridge bridge-stop ui-smoke backup tools
 
 # Build the Next.js static export and embed it into the Go binary.
 web:
@@ -50,6 +50,9 @@ ui-smoke:
 
 backup:
 	./scripts/backup.sh
+
+tools:
+	./scripts/install-go-tools.sh
 
 # Seed the labelled DEMO - engagement (requires HACKBOT_DATABASE_URL + migrations).
 seed:

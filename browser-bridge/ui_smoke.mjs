@@ -20,7 +20,7 @@ if (!PASS) {
 const PAGES = [
   "/engagements", "/tasks", "/findings", "/traffic", "/approvals",
   "/skills", "/principals", "/agents", "/toolset", "/llm-profiles",
-  "/mcp-servers", "/coverage-matrix", "/campaigns", "/health", "/audit", "/users",
+  "/mcp-servers", "/coverage-matrix", "/campaigns", "/red-team", "/red-team/arsenal", "/red-team/ops", "/health", "/audit", "/users",
 ];
 
 const launchOpts = { headless: true, args: ["--no-sandbox"] };

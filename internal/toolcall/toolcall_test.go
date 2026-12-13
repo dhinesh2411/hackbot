@@ -136,3 +136,11 @@ func TestSimpleCommandTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestRedTeamArsenalToolsAreInternal(t *testing.T) {
+	for _, name := range []string{"hackbot_redteam_arsenal", "hackbot_redteam_playbook"} {
+		if !IsInternal(name) {
+			t.Fatalf("%s must be internal (no network target)", name)
+		}
+	}
+}

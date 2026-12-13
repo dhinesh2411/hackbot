@@ -157,3 +157,40 @@ func (s *Store) SetEndpointAuthRequired(ctx context.Context, endpointID uuid.UUI
 	_, err := s.pool.Exec(ctx, `UPDATE endpoints SET auth_required=$2 WHERE id=$1`, endpointID, required)
 	return mapErr(err)
 }
+
+// TriageTest is one non-applicable endpoint/class/principal cell to mark
+// inconclusive. It never overwrites an existing test.
+type TriageTest struct {
+	EndpointID  uuid.UUID
+	Class       string
+	PrincipalID *uuid.UUID
+}
+
+// BulkTriageEndpointTests inserts inconclusive coverage rows in one
+// transaction. Existing tests (clean/vulnerable/inconclusive) are preserved.
+func (s *Store) BulkTriageEndpointTests(ctx context.Context, rows []TriageTest) (int, error) {
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	inserted := 0
+	for _, r := range rows {
+		tag, err := tx.Exec(ctx, `INSERT INTO endpoint_tests
+			(endpoint_id,vulnerability_class,principal_id,result)
+			VALUES ($1,$2,$3,'inconclusive')
+			ON CONFLICT (endpoint_id,vulnerability_class,principal_key) DO NOTHING`,
+			r.EndpointID, r.Class, r.PrincipalID)
+		if err != nil {
+			return inserted, mapErr(err)
+		}
+		inserted += int(tag.RowsAffected())
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return inserted, mapErr(err)
+	}
+	return inserted, nil
+}

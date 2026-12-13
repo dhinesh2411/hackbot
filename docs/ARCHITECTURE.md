@@ -521,10 +521,11 @@ opencode session
   can abort redirects, subresources, XHR/fetch and click-initiated navigation;
   denied requests become audit rows + SSE violations. The bridge also re-checks
   `page.url()` after navigate/click/fill and fails the action on a block.
-- `hackbot_run_command` has an opaque-command rule ahead of full-auto/risk/rule
-  auto-approval: no target, interpreter/script invocations, shell meta and
-  direct script files require human approval. This is option (b); OS-level
-  egress allowlisting (option a) remains a follow-up.
+- In Human/Semi-human modes `hackbot_run_command` has an opaque-command rule
+  ahead of risk/rule auto-approval: no target, interpreter/script invocations,
+  shell meta and direct script files require human approval. Full auto bypasses
+  every approval rule (competition mode), so scope is the only hard gate;
+  OS-level egress allowlisting remains the follow-up for opaque commands.
 
 ## Phase 8c
 

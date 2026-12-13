@@ -3,6 +3,7 @@ package model
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -39,6 +40,19 @@ var (
 	SkillSources         = []string{"builtin", "imported", "ai-generated"}
 	AgentBaseRoles       = []string{"planner", "worker", "reporter"}
 	PrincipalAuthMethods = []string{"form", "basic", "bearer", "cookie"}
+	RedTeamStatuses      = []string{"draft", "approved", "active", "paused", "complete", "archived"}
+	CoverageProfiles     = []string{"quick", "standard", "deep"}
+
+	// VulnerabilityClasses is the shared Coverage Matrix class set. The HTTP
+	// layer accepts aliases and canonicalizes them into one of these values;
+	// the store uses the same list to compute matrix totals.
+	VulnerabilityClasses = []string{
+		"IDOR", "BFLA", "SQLi", "XSS", "SSRF", "business_logic", "auth_bypass", "injection_other",
+		"path_traversal", "arbitrary_file_write", "file_upload", "command_injection",
+		"information_disclosure", "XXE", "CSRF", "open_redirect", "SSTI", "NoSQLi",
+		"LDAP_injection", "race_condition",
+	}
+	RedTeamPhaseStatuses = []string{"planned", "running", "done", "skipped"}
 )
 
 // Contains reports whether v is one of allowed.
@@ -51,14 +65,49 @@ func Contains(allowed []string, v string) bool {
 	return false
 }
 
+// CoverageClasses returns the matrix class set for a profile. Evidence and
+// findings may use any canonical class; the profile only controls how many
+// cells the matrix counts and displays.
+func CoverageClasses(profile string) []string {
+	switch strings.ToLower(strings.TrimSpace(profile)) {
+	case "quick":
+		return []string{"IDOR", "BFLA", "SQLi", "XSS", "SSRF", "auth_bypass"}
+	case "deep":
+		return append([]string{}, VulnerabilityClasses...)
+	default: // standard
+		return []string{
+			"IDOR", "BFLA", "SQLi", "XSS", "SSRF", "business_logic", "auth_bypass",
+			"path_traversal", "arbitrary_file_write", "file_upload", "command_injection",
+			"information_disclosure",
+		}
+	}
+}
+
+// NormalizeApprovalMode maps the human-facing names (human, semi-human,
+// full-auto) and common aliases onto the three canonical stored modes. It also
+// returns false for an unknown mode so handlers can reject it.
+func NormalizeApprovalMode(v string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "semi", "semi-human", "semi_human", "semi-auto", "semi_auto", "semi automatic", "semi-automatic":
+		return "semi", true
+	case "manual", "human", "human-in-the-loop", "hitl":
+		return "manual", true
+	case "auto", "full-auto", "full_auto", "automatic", "fully-automatic", "autonomous", "no-approval":
+		return "auto", true
+	default:
+		return "", false
+	}
+}
+
 // ── entities ─────────────────────────────────────────────────────────────────
 
 type Engagement struct {
-	ID         uuid.UUID       `json:"id"`
-	Name       string          `json:"name"`
-	ScopeRules json.RawMessage `json:"scope_rules"`
-	CreatedAt  time.Time       `json:"created_at"`
-	UpdatedAt  time.Time       `json:"updated_at"`
+	ID              uuid.UUID       `json:"id"`
+	Name            string          `json:"name"`
+	ScopeRules      json.RawMessage `json:"scope_rules"`
+	CoverageProfile string          `json:"coverage_profile"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
 }
 
 type Asset struct {
@@ -106,6 +155,7 @@ type Task struct {
 	MaxWorkers            int             `json:"max_workers"`
 	WorkerRotationEnabled bool            `json:"worker_rotation_enabled"`
 	CampaignID            *uuid.UUID      `json:"campaign_id"`
+	RedTeamActivityID     *uuid.UUID      `json:"red_team_activity_id"`
 	IncidentNotes         string          `json:"incident_notes"`
 	ApprovalMode          string          `json:"approval_mode"`
 	ToolIDs               json.RawMessage `json:"tool_ids"`
@@ -619,6 +669,37 @@ type CampaignDetail struct {
 	Tasks    []Task            `json:"tasks"`
 	Findings []FindingDetail   `json:"findings"`
 	Nodes    []ExplorationNode `json:"nodes"`
+}
+
+// RedTeamPhase is one phase of a red-team activity plan.
+type RedTeamPhase struct {
+	Phase        string   `json:"phase"`
+	Goal         string   `json:"goal"`
+	TechniqueIDs []string `json:"technique_ids"`
+	ToolSlugs    []string `json:"tool_slugs,omitempty"`
+	Status       string   `json:"status"`
+}
+
+// RedTeamActivity is an engagement-scoped authorized adversary-emulation plan.
+type RedTeamActivity struct {
+	ID                uuid.UUID       `json:"id"`
+	EngagementID      uuid.UUID       `json:"engagement_id"`
+	Name              string          `json:"name"`
+	Objective         string          `json:"objective"`
+	AdversaryProfile  string          `json:"adversary_profile"`
+	RulesOfEngagement string          `json:"rules_of_engagement"`
+	AuthorizationRef  string          `json:"authorization_ref"`
+	Phases            json.RawMessage `json:"phases"`
+	Status            string          `json:"status"`
+	CreatedBy         string          `json:"created_by"`
+	CreatedAt         time.Time       `json:"created_at"`
+	UpdatedAt         time.Time       `json:"updated_at"`
+}
+
+// RedTeamActivityDetail adds linked tasks for the activity page/report.
+type RedTeamActivityDetail struct {
+	RedTeamActivity
+	Tasks []Task `json:"tasks"`
 }
 
 // AuditLog is one role-restricted write record.

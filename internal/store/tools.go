@@ -44,6 +44,18 @@ func (s *Store) ListToolDefinitions(ctx context.Context) ([]model.ToolDefinition
 	return out, mapErr(rows.Err())
 }
 
+// GetToolDefinitionBySlug resolves a registry slug (used by the red-team
+// arsenal native adapter) to its tool definition.
+func (s *Store) GetToolDefinitionBySlug(ctx context.Context, slug string) (*model.ToolDefinition, error) {
+	row := s.pool.QueryRow(ctx, `SELECT `+toolDefinitionColumns+`
+		FROM tool_definitions WHERE slug=$1`, slug)
+	d, err := scanToolDefinition(row)
+	if err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
 // GetToolDefinitionByOpenCodeName resolves a gate tool name to its risk tier.
 func (s *Store) GetToolDefinitionByOpenCodeName(ctx context.Context, name string) (*model.ToolDefinition, error) {
 	row := s.pool.QueryRow(ctx, `SELECT `+toolDefinitionColumns+`

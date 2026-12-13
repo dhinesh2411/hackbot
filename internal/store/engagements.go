@@ -12,7 +12,7 @@ import (
 func scanEngagement(row Scanner) (model.Engagement, error) {
 	var e model.Engagement
 	var scope []byte
-	if err := row.Scan(&e.ID, &e.Name, &scope, &e.CreatedAt, &e.UpdatedAt); err != nil {
+	if err := row.Scan(&e.ID, &e.Name, &scope, &e.CoverageProfile, &e.CreatedAt, &e.UpdatedAt); err != nil {
 		return e, mapErr(err)
 	}
 	e.ScopeRules = jsonOrEmpty(scope)
@@ -20,11 +20,14 @@ func scanEngagement(row Scanner) (model.Engagement, error) {
 }
 
 // CreateEngagement inserts an engagement.
-func (s *Store) CreateEngagement(ctx context.Context, name string, scope json.RawMessage) (*model.Engagement, error) {
+func (s *Store) CreateEngagement(ctx context.Context, name string, scope json.RawMessage, profile string) (*model.Engagement, error) {
+	if profile == "" {
+		profile = "standard"
+	}
 	row := s.pool.QueryRow(ctx, `
-		INSERT INTO engagements (name, scope_rules)
-		VALUES ($1, $2)
-		RETURNING id, name, scope_rules, created_at, updated_at`, name, []byte(scope))
+		INSERT INTO engagements (name, scope_rules, coverage_profile)
+		VALUES ($1, $2, $3)
+		RETURNING id, name, scope_rules, coverage_profile, created_at, updated_at`, name, []byte(scope), profile)
 	e, err := scanEngagement(row)
 	if err != nil {
 		return nil, err
@@ -36,7 +39,7 @@ func (s *Store) CreateEngagement(ctx context.Context, name string, scope json.Ra
 func (s *Store) GetEngagement(ctx context.Context, id uuid.UUID) (*model.Engagement, error) {
 	return retryValue(ctx, func(ctx context.Context) (*model.Engagement, error) {
 		row := s.pool.QueryRow(ctx, `
-		SELECT id, name, scope_rules, created_at, updated_at
+		SELECT id, name, scope_rules, coverage_profile, created_at, updated_at
 		FROM engagements WHERE id = $1`, id)
 		e, err := scanEngagement(row)
 		if err != nil {
@@ -54,7 +57,7 @@ func (s *Store) ListEngagements(ctx context.Context, limit, offset int) ([]model
 		return nil, 0, mapErr(err)
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, scope_rules, created_at, updated_at
+		SELECT id, name, scope_rules, coverage_profile, created_at, updated_at
 		FROM engagements ORDER BY created_at DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, 0, mapErr(err)
@@ -72,16 +75,17 @@ func (s *Store) ListEngagements(ctx context.Context, limit, offset int) ([]model
 }
 
 // UpdateEngagement applies a partial update.
-func (s *Store) UpdateEngagement(ctx context.Context, id uuid.UUID, name *string, scope *json.RawMessage) (*model.Engagement, error) {
+func (s *Store) UpdateEngagement(ctx context.Context, id uuid.UUID, name *string, scope *json.RawMessage, profile *string) (*model.Engagement, error) {
 	var scopeBytes []byte
 	if scope != nil {
 		scopeBytes = []byte(*scope)
 	}
 	row := s.pool.QueryRow(ctx, `
 		UPDATE engagements
-		SET name = COALESCE($2, name), scope_rules = COALESCE($3, scope_rules)
+		SET name = COALESCE($2, name), scope_rules = COALESCE($3, scope_rules),
+		    coverage_profile = COALESCE($4, coverage_profile)
 		WHERE id = $1
-		RETURNING id, name, scope_rules, created_at, updated_at`, id, name, scopeBytes)
+		RETURNING id, name, scope_rules, coverage_profile, created_at, updated_at`, id, name, scopeBytes, profile)
 	e, err := scanEngagement(row)
 	if err != nil {
 		return nil, err

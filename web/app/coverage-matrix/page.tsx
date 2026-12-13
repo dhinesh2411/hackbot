@@ -18,11 +18,23 @@ export default function CoverageMatrixPage() {
   const [importMsg, setImportMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [principal, setPrincipal] = useState("all");
+  const [triageMsg, setTriageMsg] = useState("");
 
-  const d = useApi<{ endpoints: Endpoint[]; tests: EndpointTest[]; principals: Principal[]; classes: string[] }>(
+  const d = useApi<{ endpoints: Endpoint[]; tests: EndpointTest[]; principals: Principal[]; classes: string[]; coverage_profile?: string }>(
     selected ? `/api/engagements/${selected.id}/coverage-matrix` : null,
   );
   useInterval(() => d.refresh(), 5000, Boolean(selected));
+
+  const triage = async () => {
+    if (!selected) return;
+    setBusy(true); setTriageMsg("");
+    try {
+      const out = await api<{ inserted: number; candidates: number; message: string }>(`/api/engagements/${selected.id}/coverage/triage`, { method: "POST" });
+      setTriageMsg(`Triage: ${out.inserted} non-applicable cells marked inconclusive (${out.candidates} candidates). ${out.message}`);
+      d.refresh();
+    } catch (e) { setTriageMsg(errMessage(e)); }
+    finally { setBusy(false); }
+  };
 
   const doImport = async () => {
     if (!selected) return;
@@ -57,7 +69,7 @@ export default function CoverageMatrixPage() {
 
   return (
     <div className="stack" style={{ gap: 18 }}>
-      <PageHeader title="Coverage Matrix" description="Endpoint × vulnerability class × principal. Updates automatically from evidence/findings and explicit clean-test coverage." />
+      <PageHeader title="Coverage Matrix" description={<>Endpoint × vulnerability class × principal. Profile: <strong>{d.data?.coverage_profile || selected.coverage_profile || "standard"}</strong> ({classes.length} classes). Change it on Engagements. Updates automatically from evidence/findings and explicit clean-test coverage.</>} />
 
       <div className="grid grid-4">
         <Card><div className="muted small">endpoints</div><strong>{eps.length}</strong></Card>
@@ -75,9 +87,11 @@ export default function CoverageMatrixPage() {
             </select>
           </label>
           <div className="spacer" />
+          <Button variant="ghost" onClick={triage} disabled={busy}>Triage non-applicable</Button>
           <Button variant="ghost" onClick={() => d.refresh()}>Refresh</Button>
         </div>
-        <p className="help">Findings mark their endpoint/class/principal as vulnerable automatically. For a clean class test, call the HTTP tool with <span className="mono">vulnerability_class</span> and <span className="mono">coverage_result="tested_clean"</span>; the next refresh (5s) shows it here.</p>
+        {triageMsg ? <div className="notice">{triageMsg}</div> : null}
+        <p className="help">Triage marks classes that cannot apply to a GET/HEAD endpoint (state-changing or parameter-dependent) as <strong>inconclusive</strong>; it never claims clean and never overwrites a real test. Findings mark their endpoint/class/principal as vulnerable automatically. For a clean class test, call the HTTP tool with <span className="mono">vulnerability_class</span> and <span className="mono">coverage_result="tested_clean"</span>; the next refresh (5s) shows it here.</p>
       </Card>
 
       <Card>

@@ -169,13 +169,17 @@ func (s *Server) gateToolCall(w http.ResponseWriter, r *http.Request) {
 		s.log.Warn("approval rule error", "err", eval.Err)
 	}
 
-	// Phase 6: task-level full-auto mode (scope still enforced above) and
-	// registry risk tiers. Safe tools auto-approve by default; destructive
-	// tools require a human even if a broad auto-approve rule matched.
+	// Task-level modes (scope is always enforced above):
+	//   manual/human — explicit rules and internal tools only; everything else
+	//                  waits for a person.
+	//   semi         — safe tiers auto-approve; needs_approval/destructive and
+	//                  opaque run_command wait for a person.
+	//   auto         — competition full-auto: nothing prompts, including
+	//                  destructive tools and explicit deny rules. The hard
+	//                  scope gate above remains authoritative.
 	// Phase 8a: a run_command with no extractable target is opaque to the
-	// scope engine. Never let full-auto or a broad auto-approve rule turn
-	// that into silent egress; force human approval while network-level
-	// containment is not yet available.
+	// scope engine. Semi/manual force human approval; full-auto is intentionally
+	// broader but still scope-checked for any parseable network target.
 	opaqueRunCommand := isOpaqueRunCommand(req.ToolName, parsed)
 	riskTier := ""
 	if td, err := s.store.GetToolDefinitionByOpenCodeName(r.Context(), req.ToolName); err == nil {
@@ -184,12 +188,14 @@ func (s *Server) gateToolCall(w http.ResponseWriter, r *http.Request) {
 		riskTier = risk
 	}
 	pendingReason := "no auto-approval rule matched; waiting for human decision"
-	if eval.Effect != approval.EffectDeny {
+	if task.ApprovalMode == "auto" {
+		// Competition full-auto: no approval prompt and no approval-rule block.
+		// The hard scope gate above is still authoritative. This is intentionally
+		// broader than the normal semi mode (and lets full-auto start linked
+		// red-team activities without a human activation step).
+		eval = approval.Result{Matched: true, Effect: approval.EffectAutoApprove, RuleName: "task:full_auto"}
+	} else if eval.Effect != approval.EffectDeny {
 		switch task.ApprovalMode {
-		case "auto":
-			// Fully automatic: even opaque run_command and destructive tools
-			// skip the approval prompt. The hard scope gate still runs above.
-			eval = approval.Result{Matched: true, Effect: approval.EffectAutoApprove, RuleName: "task:full_auto"}
 		case "semi":
 			if opaqueRunCommand {
 				eval = approval.Result{Matched: true, Effect: approval.EffectRequireApproval, RuleName: "scope:opaque_run_command"}

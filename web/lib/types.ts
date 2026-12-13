@@ -2,6 +2,7 @@ export type UUID = string;
 
 export interface Engagement {
   id: UUID; name: string; scope_rules: Record<string, unknown>;
+  coverage_profile?: "quick" | "standard" | "deep";
   created_at: string; updated_at: string;
 }
 export interface Asset {
@@ -13,7 +14,7 @@ export interface Task {
   id: UUID; engagement_id: UUID; goal: string; status: string;
   llm_profile_id: UUID | null; budget_tokens: number; budget_turns: number;
   tokens_used: number; turns_used: number; max_workers: number;
-  worker_rotation_enabled: boolean; campaign_id: string | null; incident_notes: string;
+  worker_rotation_enabled: boolean; campaign_id: string | null; red_team_activity_id?: UUID | null; incident_notes: string;
   approval_mode: string; tool_ids: string[];
   error: string; started_at: string | null;
   finished_at: string | null; created_at: string; updated_at: string;
@@ -166,6 +167,37 @@ export interface LogEntry {
 export interface TaskMessage {
   id: UUID; task_id: UUID; role: string; content: string; created_at: string;
 }
+export interface RedTeamPhase {
+  phase: string; goal: string; technique_ids: string[]; tool_slugs?: string[]; status: string;
+}
+export interface RedTeamActivity {
+  id: UUID; engagement_id: UUID; name: string; objective: string;
+  adversary_profile: string; rules_of_engagement: string; authorization_ref: string;
+  phases: RedTeamPhase[]; status: string; created_by: string; created_at: string; updated_at: string;
+}
+export interface RedTeamActivityDetail extends RedTeamActivity { tasks: Task[] }
+
+export interface ArsenalItem {
+  slug: string; name: string; category: string; category_label: string;
+  section: number; subcategory: string; phase: string;
+  kind: "tool" | "framework" | "resource" | string;
+  adapter: "native" | "external" | "reference" | string;
+  tool_slug: string; registry_tier: number; risk_tier: string; description: string; url: string;
+  tags: string[]; techniques: string[]; source: string;
+}
+export interface ArsenalFacet { value: string; label?: string; count: number }
+export interface ArsenalFacets {
+  total: number; categories: ArsenalFacet[]; phases: ArsenalFacet[];
+  kinds: ArsenalFacet[]; adapters: ArsenalFacet[]; native: number;
+}
+export interface ArsenalResponse extends ListResponse<ArsenalItem> {
+  facets: ArsenalFacets; source: string;
+}
+export interface RedTeamTemplate {
+  id: string; name: string; description: string;
+  phases: Array<{ phase: string; goal: string; technique_ids: string[]; categories: string[]; tool_slugs: string[] }>;
+}
+
 export interface H1Report {
   id: number; program: string; title: string; severity: string;
   weakness: string; snippet: string; url: string;

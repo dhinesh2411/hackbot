@@ -23,6 +23,16 @@ deferred.
 - Prometheus `/api/metrics`, DB backup script, browser-bridge lifecycle script, full-SecLists opt-in overlay.
 - Automated Playwright UI smoke (16 pages + task detail) and CI `image` job (SPDX SBOM + Trivy SARIF).
 - Three approval modes (manual/semi/auto) with editable task mode; full auto bypasses the opaque run_command prompt while scope stays enforced.
+- Target-aware Agent Builder: engagement context → draft → human refine/edit → save → attach to a task role; orchestrator applies prompt/tool subset/skills.
+- Red-team activities: ROE/authorization, target-aware phase/TTP plan, human activation gate, linked tasks, ATT&CK-tagged session prompts and report.
+- Red Team Mode operator portal: one-click animated launch, current scan context, activity/ROE/phases, findings/approvals and quick actions.
+- Red Team Arsenal: 1,000+ entry catalog from Awesome-Red-Team-Operations, facets/search, native tool enable, authorized playbooks, operation templates and activity runbooks; activity plans carry recommended tool slugs; workers can query the arsenal/playbook read-only.
+- Three explicit execution modes: Human, Semi-human and Full auto (no prompts, deny rules bypassed, linked activity auto-activated, scope still enforced).
+- External red-team adapters (AdStrike/Giskard/PyRIT/RedteamAgent/Awesome list): catalog/playbooks/templates implemented; executable adapters remain opt-in and isolated.
+- Web-to-root lab validation (Tomcat CVE-2017-12615): full-auto exploit → root evidence → 2-of-2 verification → cleanup; coverage classes expanded and shared between HTTP/store; verification-before-cleanup and unique write paths added to worker guidance. See `docs/WEB_TO_ROOT_TEST.md`.
+- Second lab (Apache httpd CVE-2021-41773 → daemon shell → SUID find → root): verifier raw HTTP fallback for malformed traversal URLs, exact string body replay, and response content-type baseline. See `docs/WEB_TO_ROOT_TEST.md`.
+- Short-window coverage speed: engagement profiles quick/standard/deep, bulk triage of non-applicable cells on task start, planner intents 12/round and up to 32 parallel workers. See `docs/COVERAGE_SPEED.md`.
+- BEH-65 retest configuration: full and compact skills imported; saved BEH-65 Retester worker agent uses the compact index + JSON/CSV request data. See `docs/BEH_65_RETEST.md`.
 - Coverage Matrix auto-updates from evidence/findings and explicit clean-test coverage; persisted finding endpoint identity; unauthenticated identity; 5s refresh + principal filter.
 
 ## Deferred

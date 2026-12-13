@@ -12,13 +12,13 @@ import (
 
 const taskColumns = `id, engagement_id, goal, status, llm_profile_id, budget_tokens,
 	budget_turns, tokens_used, turns_used, max_workers, worker_rotation_enabled,
-	campaign_id, incident_notes, approval_mode, tool_ids, error, started_at, finished_at, created_at, updated_at`
+	campaign_id, red_team_activity_id, incident_notes, approval_mode, tool_ids, error, started_at, finished_at, created_at, updated_at`
 
 func scanTask(row Scanner) (model.Task, error) {
 	var t model.Task
 	if err := row.Scan(&t.ID, &t.EngagementID, &t.Goal, &t.Status, &t.LLMProfileID,
 		&t.BudgetTokens, &t.BudgetTurns, &t.TokensUsed, &t.TurnsUsed, &t.MaxWorkers,
-		&t.WorkerRotationEnabled, &t.CampaignID, &t.IncidentNotes, &t.ApprovalMode, &t.ToolIDs, &t.Error,
+		&t.WorkerRotationEnabled, &t.CampaignID, &t.RedTeamActivityID, &t.IncidentNotes, &t.ApprovalMode, &t.ToolIDs, &t.Error,
 		&t.StartedAt, &t.FinishedAt, &t.CreatedAt, &t.UpdatedAt); err != nil {
 		return t, mapErr(err)
 	}
@@ -36,6 +36,7 @@ type CreateTaskParams struct {
 	MaxWorkers            int
 	WorkerRotationEnabled bool
 	CampaignID            *uuid.UUID
+	RedTeamActivityID     *uuid.UUID
 	IncidentNotes         string
 	ApprovalMode          string
 	ToolIDs               json.RawMessage
@@ -62,11 +63,11 @@ func (s *Store) CreateTask(ctx context.Context, p CreateTaskParams) (*model.Task
 
 	row := tx.QueryRow(ctx, `
 		INSERT INTO tasks (engagement_id, goal, llm_profile_id, budget_tokens, budget_turns, max_workers,
-			worker_rotation_enabled, campaign_id, incident_notes, approval_mode, tool_ids)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+			worker_rotation_enabled, campaign_id, red_team_activity_id, incident_notes, approval_mode, tool_ids)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
 		RETURNING `+taskColumns,
 		p.EngagementID, p.Goal, p.LLMProfileID, p.BudgetTokens, p.BudgetTurns, p.MaxWorkers,
-		p.WorkerRotationEnabled, p.CampaignID, p.IncidentNotes, p.ApprovalMode, []byte(p.ToolIDs))
+		p.WorkerRotationEnabled, p.CampaignID, p.RedTeamActivityID, p.IncidentNotes, p.ApprovalMode, []byte(p.ToolIDs))
 	t, err := scanTask(row)
 	if err != nil {
 		return nil, err
@@ -120,7 +121,7 @@ func (s *Store) GetTaskDetail(ctx context.Context, id uuid.UUID) (*model.TaskDet
 	var d model.TaskDetail
 	if err := row.Scan(&d.ID, &d.EngagementID, &d.Goal, &d.Status, &d.LLMProfileID,
 		&d.BudgetTokens, &d.BudgetTurns, &d.TokensUsed, &d.TurnsUsed, &d.MaxWorkers,
-		&d.WorkerRotationEnabled, &d.CampaignID, &d.IncidentNotes, &d.ApprovalMode, &d.ToolIDs, &d.Error,
+		&d.WorkerRotationEnabled, &d.CampaignID, &d.RedTeamActivityID, &d.IncidentNotes, &d.ApprovalMode, &d.ToolIDs, &d.Error,
 		&d.StartedAt, &d.FinishedAt, &d.CreatedAt, &d.UpdatedAt,
 		&d.FindingsCount, &d.PendingApprovals, &d.SessionCount); err != nil {
 		return nil, mapErr(err)
@@ -144,11 +145,12 @@ func (s *Store) GetTaskDetail(ctx context.Context, id uuid.UUID) (*model.TaskDet
 
 // TaskFilter selects a page of tasks.
 type TaskFilter struct {
-	EngagementID *uuid.UUID
-	CampaignID   *uuid.UUID
-	Status       string
-	Limit        int
-	Offset       int
+	EngagementID      *uuid.UUID
+	CampaignID        *uuid.UUID
+	RedTeamActivityID *uuid.UUID
+	Status            string
+	Limit             int
+	Offset            int
 }
 
 // ListTasks returns tasks newest-first.
@@ -163,6 +165,10 @@ func (s *Store) ListTasks(ctx context.Context, f TaskFilter) ([]model.Task, int6
 	if f.CampaignID != nil {
 		args = append(args, *f.CampaignID)
 		where = append(where, fmt.Sprintf("campaign_id = $%d", len(args)))
+	}
+	if f.RedTeamActivityID != nil {
+		args = append(args, *f.RedTeamActivityID)
+		where = append(where, fmt.Sprintf("red_team_activity_id = $%d", len(args)))
 	}
 	if f.Status != "" {
 		args = append(args, f.Status)
@@ -203,6 +209,7 @@ type TaskUpdate struct {
 	WorkerRotationEnabled *bool
 	CampaignID            *uuid.UUID
 	ClearCampaign         bool
+	RedTeamActivityID     *uuid.UUID
 	IncidentNotes         *string
 	ApprovalMode          *string
 }
@@ -218,12 +225,13 @@ func (s *Store) UpdateTask(ctx context.Context, id uuid.UUID, u TaskUpdate) (*mo
 			max_workers = COALESCE($6, max_workers),
 			worker_rotation_enabled = COALESCE($7, worker_rotation_enabled),
 			campaign_id = CASE WHEN $9 THEN NULL ELSE COALESCE($8, campaign_id) END,
+			red_team_activity_id = COALESCE($12, red_team_activity_id),
 			incident_notes = COALESCE($10, incident_notes),
 			approval_mode = COALESCE($11, approval_mode)
 		WHERE id = $1
 		RETURNING `+taskColumns,
 		id, u.Goal, u.Status, u.BudgetTokens, u.BudgetTurns, u.MaxWorkers, u.WorkerRotationEnabled,
-		u.CampaignID, u.ClearCampaign, u.IncidentNotes, u.ApprovalMode)
+		u.CampaignID, u.ClearCampaign, u.IncidentNotes, u.ApprovalMode, u.RedTeamActivityID)
 	t, err := scanTask(row)
 	if err != nil {
 		return nil, err
