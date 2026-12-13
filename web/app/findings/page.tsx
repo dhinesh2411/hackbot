@@ -101,7 +101,7 @@ export default function FindingsPage() {
                       {canBulk ? <td><input type="checkbox" checked={selectedRows.has(f.id)} onChange={() => toggle(f.id)} /></td> : null}
                       <td><a href={`/findings/detail?id=${f.id}`}>{f.title}</a><div className="muted mono small">{f.id.slice(0, 8)}</div>{f.incident_notes ? <div className="muted small">{truncate(f.incident_notes, 80)}</div> : null}</td>
                       <td><Pill tone={f.severity}>{f.severity}</Pill></td>
-                      <td><StatusPill status={f.status} /></td>
+                      <td><StatusPill status={f.status} />{f.verification_status === "eligible" ? <Pill tone="ok">2-of-2 verified</Pill> : null}</td>
                       <td className="mono small">{(f.technique_ids || []).join(", ") || "—"}</td>
                       <td><Pill tone={f.detected === "yes" ? "ok" : f.detected === "no" ? "bad" : "muted"}>{f.detected || "unknown"}</Pill></td>
                       <td className="small">{f.assigned_to || "—"}</td>

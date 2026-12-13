@@ -420,7 +420,7 @@ Recreation is safe with the UNC binds + named volumes in `deploy/docker-compose.
 ## Migration 0018 deployment runbook
 
 > **Status 2026-12-13:** migrations through 0029 are applied; live Hackbot is
-> 2.3.13 and passed the 32-check smoke plus the 20-check UI smoke. The Docker Desktop WSL bind-mount failure seen
+> 2.3.14 and passed the 32-check smoke plus the 20-check UI smoke. The Docker Desktop WSL bind-mount failure seen
 > during the deploy (POSIX `/home/kali/...` sources arriving as empty
 > root-owned overlays) is fixed by mounting the host paths via their
 > `\\wsl.localhost\kali-linux\home\kali` UNC form, with mutable opencode state

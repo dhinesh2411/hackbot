@@ -111,11 +111,25 @@ func (s *Server) getReplay(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rp)
 }
 
+type storedMultipartFile struct {
+	Field       string `json:"field"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	ContentB64  string `json:"content_b64"`
+}
+
+type storedMultipart struct {
+	Fields map[string]string     `json:"fields"`
+	Files  []storedMultipartFile `json:"files"`
+}
+
 type storedHTTPRequest struct {
-	Method  string            `json:"method"`
-	URL     string            `json:"url"`
-	Headers map[string]string `json:"headers"`
-	Body    json.RawMessage   `json:"body"`
+	Method    string            `json:"method"`
+	URL       string            `json:"url"`
+	Headers   map[string]string `json:"headers"`
+	Body      json.RawMessage   `json:"body"`
+	BodyB64   string            `json:"body_b64"`
+	Multipart *storedMultipart  `json:"multipart"`
 }
 
 func (s *Server) runReplay(ctx context.Context, replayID, taskID, sessionID uuid.UUID, ev *model.Evidence, findingID, targetPrincipal *uuid.UUID) {

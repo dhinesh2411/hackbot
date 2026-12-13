@@ -225,7 +225,12 @@ function buildMultipart(spec) {
     total += buf.length
     if (total > 5*1024*1024) throw new Error("multipart: files exceed 5 MiB")
     form.append(field, new Blob([buf], { type }), filename)
-    files.push({ field, filename, content_type: type, size: buf.length, sha256: createHash("sha256").update(buf).digest("hex") })
+    files.push({ field, filename, content_type: type, size: buf.length, sha256: createHash("sha256").update(buf).digest("hex"), content_b64: b64 })
+  }
+  // Evidence bodies are capped by the API; keep small files replayable and
+  // mark larger ones as metadata-only rather than sending an empty file.
+  if (total > 1200 * 1024) {
+    for (const f of files) f.content_b64 = ""
   }
   return { form, fields, files }
 }
@@ -245,7 +250,14 @@ async function httpRequest(input, context) {
     : null
   const headers = requestHeaders(input.headers, ctx)
   let body = input.body
-  if (body !== undefined && body !== null && typeof body !== "string") {
+  let bodyB64 = ""
+  if (input.body_b64 !== undefined && input.body_b64 !== null && input.body_b64 !== "") {
+    if (body !== undefined && body !== null) throw new Error("http_request: use body or body_b64, not both")
+    try { body = Buffer.from(String(input.body_b64), "base64") } catch { throw new Error("http_request: body_b64 is not valid base64") }
+    if (body.length > 1200 * 1024) throw new Error("http_request: body_b64 exceeds the 1.2 MiB replay cap")
+    bodyB64 = String(input.body_b64)
+    if (!hasHeader(headers, "content-type")) headers["content-type"] = "application/octet-stream"
+  } else if (body !== undefined && body !== null && typeof body !== "string") {
     body = JSON.stringify(body)
     if (!hasHeader(headers, "content-type")) headers["content-type"] = "application/json"
   }
@@ -264,10 +276,14 @@ async function httpRequest(input, context) {
   }
   if (form === null && body !== undefined && body !== null) headers["content-length"] = String(Buffer.byteLength(body))
 
+  const gateMultipart = multipartMeta
+    ? { fields: multipartMeta.fields, files: multipartMeta.files.map((f) => ({ field: f.field, filename: f.filename, content_type: f.content_type, size: f.size, sha256: f.sha256 })) }
+    : undefined
   const g = await gate("hackbot_http_request", {
     method, url, headers,
     body: form === null ? body : undefined,
-    multipart: multipartMeta || undefined,
+    body_b64: bodyB64 || undefined,
+    multipart: gateMultipart,
     vulnerability_class: coverage ? coverage.vulnerability_class : undefined,
     coverage_result: coverage ? coverage.result : undefined,
     principal_id: ctx.principalID || null,
@@ -314,7 +330,9 @@ async function httpRequest(input, context) {
     const preview = chosen.capped.text.slice(0, MODEL_BODY_MAX_BYTES)
     const evidence = await postEvidence({
       task_id: TASK_ID,
-      request: { method, url, headers, body: form !== null ? JSON.stringify({ multipart: multipartMeta }) : (body === undefined ? null : body) },
+      request: form !== null
+        ? { method, url, headers, multipart: multipartMeta }
+        : { method, url, headers, body: bodyB64 ? null : (body === undefined ? null : body), body_b64: bodyB64 || undefined },
       response: { status: chosen.res.status, headers: respHeaders, body: chosen.capped.text, truncated: chosen.capped.truncated },
       method,
       url,
@@ -1077,6 +1095,7 @@ export default Plugin.define({
             url: { type: "string" },
             headers: { type: "object", additionalProperties: { type: "string" } },
             body: {},
+            body_b64: { type: "string", description: "Base64 request body for binary payloads; mutually exclusive with body/multipart. Max 1.2 MiB." },
             multipart: {
               type: "object",
               properties: {

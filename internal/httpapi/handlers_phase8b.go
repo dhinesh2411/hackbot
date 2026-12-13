@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -331,6 +333,60 @@ func (s *Server) triageEngagementCoverage(ctx context.Context, eng *model.Engage
 	}, nil
 }
 
+// verifierRequestBody reconstructs the exact body for replay. It supports
+// plain strings, base64 binary bodies and multipart form-data with stored file
+// bytes. Multipart file content is stored only when it fits the evidence
+// budget; missing content is reported instead of silently sending an empty file.
+func verifierRequestBody(sr storedHTTPRequest, headers map[string]string) ([]byte, error) {
+	if sr.BodyB64 != "" {
+		b, err := base64.StdEncoding.DecodeString(sr.BodyB64)
+		if err != nil {
+			return nil, fmt.Errorf("decode body_b64: %w", err)
+		}
+		return b, nil
+	}
+	if sr.Multipart != nil {
+		var buf bytes.Buffer
+		w := multipart.NewWriter(&buf)
+		for k, v := range sr.Multipart.Fields {
+			if err := w.WriteField(k, v); err != nil {
+				return nil, err
+			}
+		}
+		for _, f := range sr.Multipart.Files {
+			if f.ContentB64 == "" {
+				return nil, fmt.Errorf("multipart file %q has no stored content; replay not possible", f.Filename)
+			}
+			b, err := base64.StdEncoding.DecodeString(f.ContentB64)
+			if err != nil {
+				return nil, fmt.Errorf("decode multipart file %q: %w", f.Filename, err)
+			}
+			part, err := w.CreatePart(map[string][]string{
+				"Content-Disposition": {fmt.Sprintf(`form-data; name="%s"; filename="%s"`, f.Field, f.Filename)},
+				"Content-Type":        {f.ContentType},
+			})
+			if err != nil {
+				return nil, err
+			}
+			if _, err := part.Write(b); err != nil {
+				return nil, err
+			}
+		}
+		if err := w.Close(); err != nil {
+			return nil, err
+		}
+		// Replace any recorded Content-Type with the generated boundary.
+		for k := range headers {
+			if strings.EqualFold(k, "content-type") {
+				delete(headers, k)
+			}
+		}
+		headers["Content-Type"] = w.FormDataContentType()
+		return buf.Bytes(), nil
+	}
+	return rawBodyBytes(sr.Body), nil
+}
+
 // rawBodyBytes returns the exact request body bytes from stored evidence.
 // Strings are sent as-is (not JSON-quoted); structured bodies are JSON encoded.
 func rawBodyBytes(raw json.RawMessage) []byte {
@@ -555,7 +611,13 @@ func (s *Server) verifyFinding(w http.ResponseWriter, r *http.Request) {
 			_ = s.store.FinishSession(r.Context(), sess.ID, "failed", "gate "+decision)
 			continue
 		}
-		bodyBytes := rawBodyBytes(sr.Body)
+		bodyBytes, berr := verifierRequestBody(sr, headers)
+		if berr != nil {
+			attempts = append(attempts, map[string]any{"attempt": i + 1, "session_id": sess.ID, "tool_call_id": toolCallID, "decision": decision, "error": berr.Error(), "target_principal": targetSessionLabel})
+			verifierSessions[len(verifierSessions)-1].done = true
+			_ = s.store.FinishSession(r.Context(), sess.ID, "failed", berr.Error())
+			continue
+		}
 		start := time.Now()
 		var respStatus int
 		var respHeader http.Header
@@ -581,7 +643,13 @@ func (s *Server) verifyFinding(w http.ResponseWriter, r *http.Request) {
 					httpReq.Header.Set(k, v)
 				}
 			}
-			client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			client, cerr := verifierHTTPClient()
+			if cerr != nil {
+				attempts = append(attempts, map[string]any{"attempt": i + 1, "session_id": sess.ID, "tool_call_id": toolCallID, "decision": decision, "error": cerr.Error(), "target_principal": targetSessionLabel})
+				verifierSessions[len(verifierSessions)-1].done = true
+				_ = s.store.FinishSession(r.Context(), sess.ID, "failed", cerr.Error())
+				continue
+			}
 			resp, derr := client.Do(httpReq)
 			if derr != nil {
 				attempts = append(attempts, map[string]any{"attempt": i + 1, "session_id": sess.ID, "tool_call_id": toolCallID, "decision": decision, "error": derr.Error(), "target_principal": targetSessionLabel})
@@ -601,7 +669,8 @@ func (s *Server) verifyFinding(w http.ResponseWriter, r *http.Request) {
 			"status": respStatus, "raw_sha256": rawHash, "normalized_sha256": norm, "body_length": len(body),
 			"similarity": sim, "target_principal_id": target, "target_principal": targetSessionLabel,
 			"transport": transport, "evidence_id": nil, "latency_ms": time.Since(start).Milliseconds()}
-		reqPayload, _ := json.Marshal(map[string]any{"method": sr.Method, "url": sr.URL, "headers": headers, "body": rawBodyValue(sr.Body)})
+		reqPayload, _ := json.Marshal(map[string]any{"method": sr.Method, "url": sr.URL, "headers": headers,
+			"body": rawBodyValue(sr.Body), "body_b64": sr.BodyB64, "multipart": sr.Multipart})
 		respPayload, _ := json.Marshal(map[string]any{"status": respStatus, "body": string(body)})
 		sc := respStatus
 		verEv, _ := s.store.CreateEvidence(r.Context(), store.CreateEvidenceParams{TaskID: &f.TaskID, PrincipalID: target, Request: reqPayload, Response: respPayload, Method: sr.Method, URL: sr.URL, StatusCode: &sc, Source: "tool"})
@@ -647,6 +716,10 @@ func (s *Server) verifyFinding(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, _ := json.Marshal(attempts)
 	_ = s.store.SetFindingVerification(r.Context(), id, status, reason, raw)
+	if status == "eligible" && f.Status == "unverified" {
+		verified := "verified"
+		_, _ = s.store.UpdateFinding(r.Context(), id, store.FindingUpdate{Status: &verified})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"finding_id": id, "verification_status": status, "verification_reason": reason, "attempts": attempts, "threshold": "2-of-2", "mode": mode, "expect": expect})
 }
 

@@ -1,3 +1,25 @@
+## 2.3.14 — 2026-12-13
+
+Verifier transport and status improvements.
+
+- **HTTPS raw replay**: malformed traversal/evidence URLs now work over TLS,
+  not just plain HTTP.
+- **mTLS/client certificates**: `HACKBOT_VERIFIER_TLS_CERT`,
+  `HACKBOT_VERIFIER_TLS_KEY` and `HACKBOT_VERIFIER_TLS_CA` let the verifier
+  reproduce evidence against mTLS targets and private CAs.
+  `HACKBOT_VERIFIER_TLS_INSECURE=1` is available for lab-only self-signed
+  certificates.
+- **Multipart and binary replay**: small multipart files are stored as
+  base64 in evidence and reconstructed with a fresh boundary; binary request
+  bodies use `body_b64` on `hackbot_http_request` and replay exactly. Files
+  above the evidence cap are reported as non-replayable instead of being sent
+  empty.
+- **Verification status**: a successful 2-of-2 verification now sets the
+  finding status to `verified` (when it was `unverified`), and the UI shows a
+  green **2-of-2 verified** badge in the finding list and detail.
+- New tests cover HTTPS raw fallback, mTLS client certificates, multipart,
+  binary bodies and the verified status transition.
+
 ## 2.3.13 — 2026-12-13
 
 Parallel-worker constraint fix.

@@ -87,6 +87,7 @@ export interface Finding {
   technique_ids: string[]; incident_notes: string; detected: string; assigned_to: string;
   endpoint?: string; method?: string; path?: string;
   cvss_vector?: string; cvss_score?: number | null; vrt?: string; cwe?: string; remediation?: string;
+  verification_status?: string; verification_reason?: string;
   created_at: string; updated_at: string;
 }
 export interface FindingDetail extends Finding { evidence?: Evidence }

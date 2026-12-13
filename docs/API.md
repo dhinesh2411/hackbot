@@ -929,8 +929,11 @@ XXE CSRF open_redirect SSTI NoSQLi LDAP_injection race_condition`; aliases such 
 canonicalized. `POST /api/findings/{id}/verify` accepts `{mode,principal_id,expect}`;
 attempts/verification fields are returned. Evidence URLs with deliberately
 malformed escapes (e.g. double-encoded traversal paths) are replayed through a
-raw HTTP/1.1 writer, string bodies are exact, and baseline normalization uses
-the recorded response content-type.
+raw HTTP/1.1 writer over **http or https**; string bodies are exact; binary
+bodies use `body_b64`; multipart files are reconstructed; mTLS/private CAs use
+`HACKBOT_VERIFIER_TLS_*`; baseline normalization uses the recorded response
+content-type. A successful 2-of-2 check sets the finding status to `verified`
+when it was `unverified`. See `docs/VERIFIER.md`.
 
 ## Phase 8e-1a — server-side principal login
 
