@@ -6,6 +6,7 @@ import type { Evidence, ListResponse, Principal, Replay } from "@/lib/types";
 import { Button, ErrorBox, Loading, Pill, fmtTime } from "./ui";
 import { JsonBlock } from "./JsonBlock";
 import HarViewer from "./HarViewer";
+import ScreenshotAnnotator from "./ScreenshotAnnotator";
 
 export default function EvidenceViewer({ evidenceId, onClose, sanitized = false, canReplay = true }: { evidenceId: string; onClose?: () => void; sanitized?: boolean; canReplay?: boolean }) {
   const [ev, setEv] = useState<Evidence | null>(null);
@@ -37,6 +38,13 @@ export default function EvidenceViewer({ evidenceId, onClose, sanitized = false,
     if (!canReplay || sanitized) return;
     api<ListResponse<Principal>>(`/api/evidence/${evidenceId}/principals`).then(r => setPrincipals(r.items || [])).catch(() => {});
   }, [evidenceId, canReplay, sanitized]);
+  const screenshotSrc = React.useMemo(() => {
+    if (!ev || ev.method !== "SCREENSHOT") return "";
+    const r = (ev.response || {}) as { body?: unknown; mime?: unknown };
+    if (typeof r.body !== "string" || !r.body) return "";
+    const mime = typeof r.mime === "string" && r.mime ? r.mime : "image/png";
+    return `data:${mime};base64,${r.body}`;
+  }, [ev]);
   const harPayload = React.useMemo(() => {
     if (!ev || sanitized || ev.method !== "HAR") return null;
     try {
@@ -94,8 +102,25 @@ export default function EvidenceViewer({ evidenceId, onClose, sanitized = false,
           {replay.result_evidence_id ? <div style={{ marginTop: 8 }}><Button variant="ghost" className="btn-sm" onClick={() => { window.location.href = `/traffic?evidence=${replay.result_evidence_id}`; }}>Open replay evidence</Button></div> : null}
         </div>
       ) : null}
+      {screenshotSrc ? <ScreenshotAnnotator
+        evidenceId={ev.id}
+        src={screenshotSrc}
+        initial={ev.annotations || []}
+        canEdit={canReplay && !sanitized}
+        onSaved={(next) => setEv(next)}
+      /> : null}
       {harPayload ? <HarViewer payload={harPayload} /> : null}
-      {!sanitized && !harPayload ? <><div><h3>Request</h3><JsonBlock value={ev.request} maxHeight={320} /></div><div><h3>Response</h3><JsonBlock value={ev.response} maxHeight={420} /></div></> : null}
+      {!sanitized && !harPayload ? (
+        screenshotSrc ? (
+          <details>
+            <summary className="muted small">Raw request / response JSON</summary>
+            <div><h3>Request</h3><JsonBlock value={ev.request} maxHeight={320} /></div>
+            <div><h3>Response</h3><JsonBlock value={ev.response} maxHeight={420} /></div>
+          </details>
+        ) : (
+          <><div><h3>Request</h3><JsonBlock value={ev.request} maxHeight={320} /></div><div><h3>Response</h3><JsonBlock value={ev.response} maxHeight={420} /></div></>
+        )
+      ) : null}
     </div>
   );
 }

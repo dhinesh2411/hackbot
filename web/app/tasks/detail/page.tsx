@@ -196,6 +196,7 @@ export default function TaskDetailPage() {
           {canWrite && task.data?.status === "running" ? <Button variant="warn" onClick={() => action("pause")}>Pause</Button> : null}
           {canWrite && task.data && ["running", "paused", "awaiting_approval"].includes(task.data.status) ? <Button variant="danger" onClick={() => action("stop")}>Stop</Button> : null}
           <Button variant="ghost" onClick={() => downloadFile(`/api/tasks/${id}/report.md?download=1`, `hackbot-task-${id}.md`)}>Report .md</Button>
+          <Button variant="ghost" onClick={() => window.open(`/api/tasks/${id}/report.html?print=1`, "_blank", "noopener,noreferrer")}>Report PDF (HTML)</Button>
           <Button variant="ghost" onClick={loadDebug} disabled={debugBusy}>{debugBusy ? "Loading…" : "Debug session config"}</Button>
           <Button variant="ghost" onClick={() => downloadFile(`/api/tasks/${id}/incident-timeline.md?download=1`, `incident-task-${id}.md`)}>Incident timeline</Button>
         </>} />

@@ -15,8 +15,8 @@ func TestPlannerPromptIncludesMatrix(t *testing.T) {
 			VulnerabilityClass: "IDOR", PrincipalName: "user-a",
 		}},
 	})
-	prompt := plannerInstruction(1, "find IDOR", `{}`, "assets", "facts", "intents", 2, "steer", "coverage", matrix)
-	for _, want := range []string{"Untested endpoint matrix", "Top untested", "GET app.example.com/api/users [IDOR] principal=user-a", "do not repeat"} {
+	prompt := plannerInstruction(1, "find IDOR", `{}`, "assets", "facts", "intents", 2, "steer", "coverage", matrix, "Prior engagement memory: IDOR on /api/users")
+	for _, want := range []string{"Untested endpoint matrix", "Top untested", "GET app.example.com/api/users [IDOR] principal=user-a", "do not repeat", "Prior engagement memory"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("planner prompt missing %q:\n%s", want, prompt)
 		}

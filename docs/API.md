@@ -246,6 +246,7 @@ curl -N "localhost:8080/api/approvals/stream?access_token=$TOKEN"
 | POST | `/api/findings/bulk-status` | `{ids:[uuid…],status}` (max 500) |
 | POST/GET | `/api/evidence` / `/api/evidence/{id}` | Raw request/response + SHA-256; optional `coverage:{vulnerability_class,result}` records a matrix test |
 | GET | `/api/tasks/{id}/report.md` | `?download=1` sets attachment |
+| GET | `/api/tasks/{id}/report.html` | TCS-style HTML report; `?print=1` opens print/PDF |
 | GET | `/api/tasks/{id}/report.pdf` | PDF export (summary + CVSS/VRT/CWE/remediation) |
 | GET | `/api/tasks/{id}/report.sarif` | SARIF 2.1.0 export |
 | POST | `/api/tasks/{id}/oob` | Mint an OOB callback token `{label?,ttl_hours?}` |
@@ -398,6 +399,7 @@ the existing graph. Stop ends `cancelled`.
 |---|---|---|
 | GET | `/api/engagements/{id}/coverage-graph` | Assets (tested flags), anchors/nodes, findings |
 | GET | `/api/engagements/{id}/report.md` | Standalone engagement report; `?download=1` |
+| GET | `/api/engagements/{id}/report.html` | TCS-style HTML findings report; `?print=1` |
 | GET | `/api/tasks/{id}/graph` | Exploration graph (existing) |
 | GET | `/api/tasks/{id}/report.md` | Per-task report incl. chain; `?download=1` |
 | GET | `/api/tasks/{id}/report.pdf` | PDF export |

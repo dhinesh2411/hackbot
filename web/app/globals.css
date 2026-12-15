@@ -583,3 +583,15 @@ tbody tr:hover { background: var(--panel-2); }
 .rt-mode strong { display: block; font-size: 13px; margin-bottom: 3px; }
 .rt-mode span { font-size: 11px; color: var(--muted); line-height: 1.45; }
 @media (max-width: 900px) { .rt-modes { grid-template-columns: 1fr; } }
+
+/* ── Screenshot annotation overlay ───────────────────────────────────────── */
+.shot-annotator { position: relative; display: inline-block; align-self: flex-start; width: fit-content; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; touch-action: none; }
+.shot-annotator img { display: block; max-width: 100%; height: auto; user-select: none; }
+.shot-draw { position: absolute; inset: 0; cursor: crosshair; }
+.shot-anns { position: absolute; inset: 0; pointer-events: none; }
+.ann-box { position: absolute; border: 2px solid #e23b4c; background: rgba(226, 59, 76, .10); box-sizing: border-box; }
+.ann-box span { position: absolute; top: -1.55em; left: -2px; background: #e23b4c; color: #fff; font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 2px; white-space: nowrap; }
+.ann-amber { border-color: #d97706; background: rgba(217, 119, 6, .12); } .ann-amber span { background: #d97706; }
+.ann-cyan { border-color: #0e7090; background: rgba(14, 112, 144, .12); } .ann-cyan span { background: #0e7090; }
+.ann-green { border-color: #067647; background: rgba(6, 118, 71, .12); } .ann-green span { background: #067647; }
+.ann-blue { border-color: #175cd3; background: rgba(23, 92, 211, .12); } .ann-blue span { background: #175cd3; }

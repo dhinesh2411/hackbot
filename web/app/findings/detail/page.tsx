@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { api, downloadFile, errMessage, jsonInit } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useApi, useInterval, useQueryParam } from "@/lib/hooks";
-import type { AttackCatalog, FindingDetail, FindingRetest, Graph, H1SearchResponse, ListResponse, ProcessingNode, Task } from "@/lib/types";
+import type { AttackCatalog, FindingDetail, FindingRetest, Graph, H1SearchResponse, HumanPOC, ListResponse, ProcessingNode, Task } from "@/lib/types";
 import EvidenceViewer from "@/components/EvidenceViewer";
 import { JsonBlock } from "@/components/JsonBlock";
 import { Button, Card, EmptyState, ErrorBox, Loading, PageHeader, Pill, StatusPill, fmtTime, truncate } from "@/components/ui";
@@ -65,6 +65,7 @@ export default function FindingDetailPage() {
   const graph = useApi<Graph>(finding.data && canReadTask ? `/api/tasks/${finding.data.task_id}/graph` : null);
   const retests = useApi<ListResponse<FindingRetest>>(id ? `/api/findings/${id}/retests` : null);
   const catalog = useApi<AttackCatalog>("/api/attack/techniques");
+  const poc = useApi<HumanPOC>(id ? `/api/findings/${id}/poc` : null);
   const [tick, setTick] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -169,7 +170,8 @@ export default function FindingDetailPage() {
       <PageHeader title={f.title} description={<span className="mono">{f.id}</span>}
         actions={<>
           <label className="checkline"><input type="checkbox" checked={sanitized} onChange={e => { if (role !== "blue") setSanitized(e.target.checked); }} disabled={role === "blue"} /> sanitized view</label>
-          {canRetest ? <Button onClick={retest} disabled={busy || (role === "patch" && f.status !== "patched")}>Retest (reporter session)</Button> : null}
+          {canRetest ? <Button onClick={retest} disabled={busy || (role === "patch" && f.status !== "patched")}>Verify Fix (retest + bypass)</Button> : null}
+          <Button variant="ghost" onClick={() => window.open(`/api/findings/${f.id}/report.html?print=1`, "_blank", "noopener,noreferrer")}>Finding PDF</Button>
           {(role === "admin" || role === "offense") && f.evidence_id ? <Button variant="ghost" onClick={verifyFinding} disabled={verifyBusy}>{verifyBusy ? "Verifying…" : "Verify 2-of-2"}</Button> : null}
           {role === "admin" || role === "offense" || role === "dfir" ? <Button variant="ghost" onClick={() => downloadFile(`/api/tasks/${f.task_id}/incident-timeline.md?download=1`, `incident-task-${f.task_id}.md`)}>Task incident timeline</Button> : null}
         </>} />
@@ -202,12 +204,12 @@ export default function FindingDetailPage() {
           {canBlue ? <label className="field"><span>Detected (blue)</span><select value={detected} onChange={e => setDetected(e.target.value)}>{["unknown", "yes", "no"].map(s => <option key={s} value={s}>{s}</option>)}</select></label> : null}
           {canPatch ? (
             <div className="stack">
-              <div className="row"><Pill tone="warn">patch workflow</Pill><span className="muted small">open → assigned → patched → retest → verified_fixed / reopened</span></div>
+              <div className="row"><Pill tone="warn">patch workflow</Pill><span className="muted small">open → assigned → patched → verify fix (bypass + retest) → verified_fixed / reopened</span></div>
               <label className="field"><span>Assigned to</span><input value={assigned} onChange={e => setAssigned(e.target.value)} /></label>
               <div className="row">
                 {["unverified", "verified", "open"].includes(f.status) ? <Button onClick={() => patchStatus("assigned")} disabled={busy}>Assign to me</Button> : null}
                 {f.status === "assigned" ? <Button onClick={() => patchStatus("patched")} disabled={busy}>Mark patched</Button> : null}
-                {f.status === "patched" ? <Button onClick={retest} disabled={busy}>Request retest</Button> : null}
+                {f.status === "patched" ? <Button onClick={retest} disabled={busy}>Verify Fix</Button> : null}
                 <Button variant="ghost" onClick={save} disabled={busy}>Save assigned_to</Button>
               </div>
             </div>
@@ -219,7 +221,19 @@ export default function FindingDetailPage() {
           {task.data?.campaign_id ? <div className="small"><a href={`/campaigns`}>Campaign: {task.data.campaign_id}</a></div> : null}
           <div className="muted small" style={{ marginTop: 14 }}>ATT&CK</div>
           <div className="row">{(f.technique_ids || []).length ? f.technique_ids.map(id => <Pill key={id} tone="info">{id} {techMap.get(id)?.name || ""}</Pill>) : <span className="muted">untagged</span>}</div>
-          {!isSanitized ? <><div className="muted small" style={{ marginTop: 14 }}>POC</div><JsonBlock value={f.poc} maxHeight={300} /></> : <div className="notice" style={{ marginTop: 12 }}>Sanitized view: raw exploit payload/commands hidden. Target/technique/outcome remain.</div>}
+          {!isSanitized ? <div style={{ marginTop: 14 }}>
+            <div className="muted small">POC / HUMAN STEPS TO REPRODUCE</div>
+            {poc.data ? <div className="stack" style={{ gap: 8, marginTop: 6 }}>
+              {poc.data.description ? <p className="small" style={{ margin: 0 }}>{poc.data.description}</p> : null}
+              {poc.data.steps?.length ? <div><strong className="small">Steps</strong><ol className="small" style={{ marginTop: 4 }}>{poc.data.steps.map((st, i) => <li key={i}>{st}</li>)}</ol></div> : null}
+              {poc.data.curl ? <div>
+                <div className="row"><strong className="small">curl</strong><div className="spacer" /><Button variant="ghost" className="btn-sm" onClick={() => navigator.clipboard?.writeText(poc.data!.curl)}>Copy</Button></div>
+                <pre className="json-block" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{poc.data.curl}</pre>
+              </div> : null}
+              {poc.data.remediation ? <div><strong className="small">Remediation</strong><p className="small" style={{ marginTop: 4 }}>{poc.data.remediation}</p></div> : null}
+            </div> : <p className="muted small">Loading human-readable PoC…</p>}
+            <details style={{ marginTop: 8 }}><summary className="muted small">Raw PoC JSON</summary><JsonBlock value={f.poc} maxHeight={300} /></details>
+          </div> : <div className="notice" style={{ marginTop: 12 }}>Sanitized view: raw exploit payload/commands hidden. Target/technique/outcome remain.</div>}
         </Card>
         <Card>
           <h2>Duplicate pre-check</h2>
@@ -252,10 +266,10 @@ export default function FindingDetailPage() {
         {f.evidence_id ? <EvidenceViewer evidenceId={f.evidence_id} sanitized={isSanitized} canReplay={role === "admin" || role === "offense"} /> : <EmptyState title="No evidence attached" hint="High/critical agent findings require evidence; manual findings may omit it." />}
       </Card>
       <Card>
-        <h2>Retest history</h2>
-        <p className="muted small">Patch requests a retest after patched; only the retester result can set verified_fixed or reopened. DFIR/offense can also request a retest.</p>
-        {latest?.status === "running" ? <div className="notice">Retest running. It may pause in Approvals if the replay is a write request.</div> : null}
-        {!retests.data?.items?.length ? <p className="muted">No retests yet.</p> : <div className="table-wrap"><table><thead><tr><th>Verdict</th><th>Status</th><th>Evidence</th><th>Notes</th><th>Created</th></tr></thead><tbody>{retests.data.items.map(r => <tr key={r.id}><td>{r.verdict ? <Pill tone={r.verdict === "fixed" ? "ok" : r.verdict === "still_reproducible" ? "bad" : "warn"}>{r.verdict}</Pill> : "—"}</td><td><StatusPill status={r.status} /></td><td className="mono small">{r.evidence_id || "—"}</td><td className="muted small">{truncate(r.notes || "", 120)}</td><td className="muted small">{fmtTime(r.created_at)}</td></tr>)}</tbody></table></div>}
+        <h2>Fix verification history</h2>
+        <p className="muted small">One click runs both the normal retest and fix-bypass variants; only the verifier result can set verified_fixed or reopened. DFIR/offense can also run it.</p>
+        {latest?.status === "running" ? <div className="notice">Fix verification running (normal retest + bypass checks). It may pause in Approvals if a replay is a write request.</div> : null}
+        {!retests.data?.items?.length ? <p className="muted">No retests yet.</p> : <div className="table-wrap"><table><thead><tr><th>Verdict</th><th>Status</th><th>Evidence</th><th>Notes</th><th>Created</th></tr></thead><tbody>{retests.data.items.map(r => <tr key={r.id}><td>{r.verdict ? <Pill tone={r.verdict === "fixed" ? "ok" : (r.verdict === "still_reproducible" || r.verdict === "bypass_found") ? "bad" : "warn"}>{r.verdict === "bypass_found" ? "bypass found" : r.verdict}</Pill> : "—"}</td><td><StatusPill status={r.status} /></td><td className="mono small">{r.evidence_id || "—"}</td><td className="muted small">{truncate(r.notes || "", 120)}</td><td className="muted small">{fmtTime(r.created_at)}</td></tr>)}</tbody></table></div>}
       </Card>
     </div>
   );

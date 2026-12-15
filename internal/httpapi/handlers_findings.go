@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -117,7 +118,8 @@ func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, err := s.store.GetTask(r.Context(), req.TaskID); err != nil {
+	task, err := s.store.GetTask(r.Context(), req.TaskID)
+	if err != nil {
 		s.storeErr(w, err, "task")
 		return
 	}
@@ -192,6 +194,28 @@ func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
 	if fingerprint != "" {
 		_ = s.store.AddFindingContribution(r.Context(), f.ID, req.ToolCallID, req.SessionID, "tool")
 	}
+	// Learning memory: leave a compact lesson for the next scan/task in this engagement.
+	memTitle := "Finding: " + f.Title
+	if len(memTitle) > 300 {
+		memTitle = memTitle[:300]
+	}
+	memContent := strings.ToUpper(f.Severity) + " — " + f.Title
+	if fpEndpoint != "" {
+		memContent += " — " + fpEndpoint
+		if fpPath != "" {
+			memContent += fpPath
+		}
+	}
+	if fpClass != "" {
+		memContent += " — " + fpClass
+	}
+	if f.CVSSScore != nil {
+		memContent += fmt.Sprintf(" — CVSS %.1f", *f.CVSSScore)
+	}
+	_, _ = s.store.AddMemory(r.Context(), store.MemoryParams{
+		EngagementID: task.EngagementID, TaskID: &task.ID, FindingID: &f.ID,
+		Kind: "finding", Title: memTitle, Content: memContent, CreatedBy: "system",
+	})
 	s.notifyNewFinding(r.Context(), f)
 	writeJSON(w, http.StatusCreated, f)
 }

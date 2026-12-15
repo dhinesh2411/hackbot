@@ -317,7 +317,7 @@ func (s *Store) ListFindingsWithEvidence(ctx context.Context, taskID uuid.UUID) 
 		       f.technique_ids, f.incident_notes, f.detected, f.assigned_to,
 		       f.cvss_vector, f.cvss_score, f.vrt, f.cwe, f.remediation,
 		       f.endpoint, f.method, f.path, f.param, f.vulnerability_class, f.created_at, f.updated_at,
-		       e.id, e.task_id, e.principal_id, e.request, e.response, e.method, e.url, e.status_code, e.sha256, e.size_bytes, e.source, e.captured_at
+		       e.id, e.task_id, e.principal_id, e.request, e.response, e.method, e.url, e.status_code, e.sha256, e.size_bytes, e.source, e.captured_at, e.annotations
 		FROM findings f
 		LEFT JOIN evidence e ON e.id = f.evidence_id
 		WHERE f.task_id = $1
@@ -331,7 +331,7 @@ func (s *Store) ListFindingsWithEvidence(ctx context.Context, taskID uuid.UUID) 
 	out := []model.FindingDetail{}
 	for rows.Next() {
 		var d model.FindingDetail
-		var poc, techniques, req, resp []byte
+		var poc, techniques, req, resp, evAnns []byte
 		var evID, evTask, evPrincipal *uuid.UUID
 		var fingerprint, verificationStatus, verificationReason *string
 		var evMethod, evURL, evSHA, evSource *string
@@ -343,7 +343,7 @@ func (s *Store) ListFindingsWithEvidence(ctx context.Context, taskID uuid.UUID) 
 			&techniques, &d.IncidentNotes, &d.Detected, &d.AssignedTo,
 			&d.CVSSVector, &d.CVSSScore, &d.VRT, &d.CWE, &d.Remediation,
 			&d.Endpoint, &d.Method, &d.Path, &d.Param, &d.VulnerabilityClass, &d.CreatedAt, &d.UpdatedAt,
-			&evID, &evTask, &evPrincipal, &req, &resp, &evMethod, &evURL, &evStatus, &evSHA, &evSize, &evSource, &evCaptured); err != nil {
+			&evID, &evTask, &evPrincipal, &req, &resp, &evMethod, &evURL, &evStatus, &evSHA, &evSize, &evSource, &evCaptured, &evAnns); err != nil {
 			return nil, mapErr(err)
 		}
 		if fingerprint != nil {
@@ -362,6 +362,7 @@ func (s *Store) ListFindingsWithEvidence(ctx context.Context, taskID uuid.UUID) 
 				ID: *evID, TaskID: evTask, PrincipalID: evPrincipal, Request: jsonOrEmpty(req), Response: jsonOrEmpty(resp),
 				Method: derefString(evMethod), URL: derefString(evURL), StatusCode: evStatus,
 				SHA256: derefString(evSHA), SizeBytes: derefInt64(evSize), Source: derefString(evSource),
+				Annotations: jsonArrayOrEmpty(evAnns),
 			}
 			if evCaptured != nil {
 				d.Evidence.CapturedAt = *evCaptured

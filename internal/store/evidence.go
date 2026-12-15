@@ -74,9 +74,9 @@ func (s *Store) createEvidenceOnce(ctx context.Context, p CreateEvidenceParams) 
 	var req, resp []byte
 	if err := tx.QueryRow(ctx, `
 		UPDATE evidence SET sha256 = $2, size_bytes = $3 WHERE id = $1
-		RETURNING id, task_id, principal_id, request, response, method, url, status_code, sha256, size_bytes, source, captured_at`,
+		RETURNING id, task_id, principal_id, request, response, method, url, status_code, sha256, size_bytes, source, captured_at, annotations`,
 		id, sum, size).
-		Scan(&e.ID, &e.TaskID, &e.PrincipalID, &req, &resp, &e.Method, &e.URL, &e.StatusCode, &e.SHA256, &e.SizeBytes, &e.Source, &e.CapturedAt); err != nil {
+		Scan(&e.ID, &e.TaskID, &e.PrincipalID, &req, &resp, &e.Method, &e.URL, &e.StatusCode, &e.SHA256, &e.SizeBytes, &e.Source, &e.CapturedAt, &e.Annotations); err != nil {
 		return nil, mapErr(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -84,6 +84,7 @@ func (s *Store) createEvidenceOnce(ctx context.Context, p CreateEvidenceParams) 
 	}
 	e.Request = jsonOrEmpty(req)
 	e.Response = jsonOrEmpty(resp)
+	e.Annotations = jsonArrayOrEmpty(e.Annotations)
 	return &e, nil
 }
 
@@ -92,14 +93,33 @@ func (s *Store) GetEvidence(ctx context.Context, id uuid.UUID) (*model.Evidence,
 	var e model.Evidence
 	var req, resp []byte
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, task_id, principal_id, request, response, method, url, status_code, sha256, size_bytes, source, captured_at
+		SELECT id, task_id, principal_id, request, response, method, url, status_code, sha256, size_bytes, source, captured_at, annotations
 		FROM evidence WHERE id = $1`, id).
-		Scan(&e.ID, &e.TaskID, &e.PrincipalID, &req, &resp, &e.Method, &e.URL, &e.StatusCode, &e.SHA256, &e.SizeBytes, &e.Source, &e.CapturedAt)
+		Scan(&e.ID, &e.TaskID, &e.PrincipalID, &req, &resp, &e.Method, &e.URL, &e.StatusCode, &e.SHA256, &e.SizeBytes, &e.Source, &e.CapturedAt, &e.Annotations)
 	if err != nil {
 		return nil, mapErr(err)
 	}
 	e.Request = jsonOrEmpty(req)
 	e.Response = jsonOrEmpty(resp)
+	e.Annotations = jsonArrayOrEmpty(e.Annotations)
+	return &e, nil
+}
+
+// UpdateEvidenceAnnotations stores normalized screenshot annotations.
+func (s *Store) UpdateEvidenceAnnotations(ctx context.Context, id uuid.UUID, raw json.RawMessage) (*model.Evidence, error) {
+	var e model.Evidence
+	var req, resp, ann []byte
+	err := s.pool.QueryRow(ctx, `
+		UPDATE evidence SET annotations=$2 WHERE id=$1
+		RETURNING id, task_id, principal_id, request, response, method, url, status_code, sha256, size_bytes, source, captured_at, annotations`,
+		id, []byte(raw)).
+		Scan(&e.ID, &e.TaskID, &e.PrincipalID, &req, &resp, &e.Method, &e.URL, &e.StatusCode, &e.SHA256, &e.SizeBytes, &e.Source, &e.CapturedAt, &ann)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	e.Request = jsonOrEmpty(req)
+	e.Response = jsonOrEmpty(resp)
+	e.Annotations = jsonArrayOrEmpty(ann)
 	return &e, nil
 }
 
@@ -154,7 +174,7 @@ func (s *Store) ListEvidence(ctx context.Context, f EvidenceFilter) ([]model.Evi
 	listArgs := append(append([]any{}, args...), limit, offset)
 	rows, err := s.pool.Query(ctx, fmt.Sprintf(`
 		SELECT e.id, COALESCE(e.task_id, link.task_id), e.request, e.response, e.method, e.url, e.status_code,
-		       e.sha256, e.size_bytes, e.source, e.captured_at
+		       e.sha256, e.size_bytes, e.source, e.captured_at, e.annotations
 		FROM evidence e `+linkJoin+` LEFT JOIN tasks t ON t.id = COALESCE(e.task_id, link.task_id)
 		WHERE %s ORDER BY e.captured_at DESC LIMIT $%d OFFSET $%d`,
 		whereSQL, len(args)+1, len(args)+2), listArgs...)
@@ -167,11 +187,12 @@ func (s *Store) ListEvidence(ctx context.Context, f EvidenceFilter) ([]model.Evi
 		var e model.Evidence
 		var req, resp []byte
 		if err := rows.Scan(&e.ID, &e.TaskID, &req, &resp, &e.Method, &e.URL, &e.StatusCode,
-			&e.SHA256, &e.SizeBytes, &e.Source, &e.CapturedAt); err != nil {
+			&e.SHA256, &e.SizeBytes, &e.Source, &e.CapturedAt, &e.Annotations); err != nil {
 			return nil, 0, mapErr(err)
 		}
 		e.Request = jsonOrEmpty(req)
 		e.Response = jsonOrEmpty(resp)
+		e.Annotations = jsonArrayOrEmpty(e.Annotations)
 		out = append(out, e)
 	}
 	return out, total, mapErr(rows.Err())

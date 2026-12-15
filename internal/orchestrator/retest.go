@@ -15,14 +15,20 @@ import (
 	"github.com/dhinesh2411/hackbot/internal/store"
 )
 
-const retestSystem = `You are the Hackbot retester. Re-run exactly one stored proof against the
-current authorized target. Use hackbot_http_request for the replay; it goes through the same scope
-and approval gate as any other tool call. Do not invent results. Finish by calling
-hackbot_submit_worker_report exactly once with a fact whose claim begins
-"retest_verdict: still_reproducible" / "retest_verdict: fixed" / "retest_verdict: cannot_confirm"
-and the evidence_id of the replay response, then stop.`
+const retestSystem = `You are the Hackbot fix verifier. Do BOTH checks against the current authorized target:
+1) Normal retest: replay the stored proof exactly as recorded.
+2) Fix-bypass check: if the original request no longer reproduces, try reasonable bypass variants
+   for the vulnerability class (encoding, case, trailing slash, alternate method, alternate ID,
+   parameter pollution, alternate payload). Use hackbot_http_request for every request; it goes
+   through the same scope and approval gate. Do not invent results.
+Finish by calling hackbot_submit_worker_report exactly once with:
+- a fact whose claim begins "retest_verdict: <verdict>", where verdict is
+  still_reproducible | fixed | bypass_found | cannot_confirm;
+- the evidence_id of the strongest result (normal or bypass);
+- hints listing which bypasses were tried and the result.
+Then stop. Do not change the finding status.`
 
-var retestVerdictRE = regexp.MustCompile(`(?i)retest_verdict\s*:\s*(still_reproducible|fixed|cannot_confirm)`)
+var retestVerdictRE = regexp.MustCompile(`(?i)retest_verdict\s*:\s*(still_reproducible|fixed|cannot_confirm|bypass_found)`)
 
 // RetestFinding starts an asynchronous reporter/retester session and returns the
 // running retest row immediately. The finding status is never changed here.
@@ -121,7 +127,7 @@ func (m *Manager) runRetest(ctx context.Context, retestID uuid.UUID, task *model
 		switch verdict {
 		case "fixed":
 			next = "verified_fixed"
-		case "still_reproducible":
+		case "still_reproducible", "bypass_found":
 			next = "reopened"
 		}
 		if next != "" {
@@ -130,6 +136,18 @@ func (m *Manager) runRetest(ctx context.Context, retestID uuid.UUID, task *model
 			}
 		}
 	}
+	memTitle := "Retest: " + finding.Title
+	if len(memTitle) > 300 {
+		memTitle = memTitle[:300]
+	}
+	memContent := "verdict=" + verdict
+	if notes != "" {
+		memContent += "; " + notes
+	}
+	_, _ = m.store.AddMemory(finalCtx, store.MemoryParams{
+		EngagementID: eng.ID, TaskID: &task.ID, FindingID: &finding.ID,
+		Kind: "retest", Title: memTitle, Content: memContent, CreatedBy: "system",
+	})
 	m.publish("retest.updated", task.ID, task.EngagementID, rt)
 }
 
@@ -143,14 +161,25 @@ func buildRetestPrompt(finding *model.Finding, evidence *model.Evidence) string 
 	}
 	fmt.Fprintf(&b, "Original PoC:\n%s\n\n", fencedJSONText(finding.PoC, 8<<10))
 	b.WriteString(`PROCEDURE
-1. Call hackbot_http_request with the stored request (method/url/headers/body). The gate may pause for approval; wait for it.
-2. Compare the current response with the original. Decide exactly one verdict:
-   - still_reproducible (the proof still works),
-   - fixed (the issue no longer reproduces),
-   - cannot_confirm (the target/behavior is ambiguous or unreachable).
-3. Call hackbot_submit_worker_report once:
-   {"facts":[{"claim":"retest_verdict: <verdict>","evidence_id":"<new evidence id>"}],
-    "hints":[{"text":"short comparison note"}]}
+1. Normal retest: call hackbot_http_request with the stored request (method/url/headers/body).
+   The gate may pause for approval; wait for it. Compare the current response with the original.
+2. Fix-bypass check: if the original response now looks fixed/blocked, test reasonable bypass
+   variants for the vulnerability class:
+   - IDOR/BFLA/auth: alternate object IDs, methods, headers, case, trailing slash.
+   - SQLi: quote/encoding variants, comments, JSON body, alternate parameters.
+   - XSS: alternate tags/events/encoding/context.
+   - command injection/path traversal: encoding, separators, alternate paths.
+   - upload: double extension, content-type, filename tricks.
+   - SSRF: alternate IP encodings, redirects, schemes.
+   Every request must go through hackbot_http_request and stay in scope.
+3. Decide exactly one verdict:
+   - still_reproducible (the original proof still works),
+   - fixed (original and bypass checks do not reproduce),
+   - bypass_found (original is blocked but a bypass still reproduces),
+   - cannot_confirm (ambiguous or unreachable).
+4. Call hackbot_submit_worker_report once:
+   {"facts":[{"claim":"retest_verdict: <verdict>","evidence_id":"<strongest evidence id>"}],
+    "hints":[{"text":"bypasses tried and comparison note"}]}
    then stop. Do not change the finding status.`)
 	return b.String()
 }

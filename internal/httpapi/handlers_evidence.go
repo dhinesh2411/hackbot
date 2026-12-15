@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -134,4 +135,60 @@ func (s *Server) listEvidence(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, listResponse{Items: items, Total: total, Limit: limit, Offset: offset})
+}
+
+type evidenceAnnotation struct {
+	X     float64 `json:"x"`
+	Y     float64 `json:"y"`
+	W     float64 `json:"w"`
+	H     float64 `json:"h"`
+	Label string  `json:"label"`
+	Color string  `json:"color"`
+}
+
+type evidenceAnnotationsRequest struct {
+	Annotations []evidenceAnnotation `json:"annotations"`
+}
+
+func (s *Server) updateEvidenceAnnotations(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUIDParam(w, r, "id")
+	if !ok {
+		return
+	}
+	var req evidenceAnnotationsRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if len(req.Annotations) > 100 {
+		writeValidation(w, "annotations must be <= 100")
+		return
+	}
+	clean := make([]evidenceAnnotation, 0, len(req.Annotations))
+	for i, a := range req.Annotations {
+		if a.X < 0 || a.X > 1 || a.Y < 0 || a.Y > 1 || a.W <= 0 || a.H <= 0 || a.X+a.W > 1.001 || a.Y+a.H > 1.001 {
+			writeValidation(w, "annotations["+fmt.Sprint(i)+"] must use normalized 0-1 coordinates inside the image")
+			return
+		}
+		if len(a.Label) > 200 {
+			writeValidation(w, "annotations["+fmt.Sprint(i)+"].label must be <= 200 chars")
+			return
+		}
+		if a.Color == "" {
+			a.Color = "red"
+		}
+		switch a.Color {
+		case "red", "amber", "cyan", "green", "blue":
+		default:
+			writeValidation(w, "annotations["+fmt.Sprint(i)+"].color must be red, amber, cyan, green or blue")
+			return
+		}
+		clean = append(clean, a)
+	}
+	raw, _ := json.Marshal(clean)
+	ev, err := s.store.UpdateEvidenceAnnotations(r.Context(), id, raw)
+	if err != nil {
+		s.storeErr(w, err, "evidence")
+		return
+	}
+	writeJSON(w, http.StatusOK, ev)
 }

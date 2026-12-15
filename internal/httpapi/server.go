@@ -26,7 +26,7 @@ import (
 // Version is overridable at build time:
 //
 //	go build -ldflags "-X github.com/dhinesh2411/hackbot/internal/httpapi.Version=1.2.3"
-var Version = "2.3.14"
+var Version = "2.3.15"
 
 // TaskRunner is implemented by the orchestrator.
 type TaskRunner interface {
@@ -185,6 +185,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/campaigns/{id}", s.getCampaign)
 	mux.HandleFunc("PATCH /api/campaigns/{id}", s.updateCampaign)
 	mux.HandleFunc("GET /api/campaigns/{id}/incident-timeline.md", s.campaignIncidentTimeline)
+	mux.HandleFunc("GET /api/engagements/{id}/memories", s.listMemories)
+	mux.HandleFunc("POST /api/engagements/{id}/memories", s.createMemory)
 	mux.HandleFunc("GET /api/engagements/{id}/red-team-activities", s.listRedTeamActivities)
 	mux.HandleFunc("POST /api/engagements/{id}/red-team-activities", s.createRedTeamActivity)
 	mux.HandleFunc("GET /api/red-team/arsenal", s.listRedTeamArsenal)
@@ -244,6 +246,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/engagements/{id}/coverage", s.coverage)
 	mux.HandleFunc("GET /api/engagements/{id}/coverage-graph", s.coverageGraph)
 	mux.HandleFunc("GET /api/engagements/{id}/report.md", s.engagementReportMarkdown)
+	mux.HandleFunc("GET /api/engagements/{id}/report.html", s.engagementReportHTML)
 
 	// assets
 	mux.HandleFunc("GET /api/assets/{id}", s.getAsset)
@@ -276,6 +279,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/messages", s.createMessage)
 	mux.HandleFunc("GET /api/tasks/{id}/events", s.streamTaskEvents)
 	mux.HandleFunc("GET /api/tasks/{id}/report.md", s.reportMarkdown)
+	mux.HandleFunc("GET /api/tasks/{id}/report.html", s.reportHTML)
 	mux.HandleFunc("GET /api/tasks/{id}/report.pdf", s.reportPDF)
 	mux.HandleFunc("GET /api/tasks/{id}/report.sarif", s.reportSARIF)
 	mux.HandleFunc("POST /api/tasks/{id}/oob", s.createOOBToken)
@@ -312,6 +316,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/findings", s.createFinding)
 	mux.HandleFunc("POST /api/findings/bulk-status", s.bulkFindingStatus)
 	mux.HandleFunc("GET /api/findings/{id}", s.getFinding)
+	mux.HandleFunc("GET /api/findings/{id}/report.html", s.findingReportHTML)
+	mux.HandleFunc("GET /api/findings/{id}/poc", s.findingPoC)
 	mux.HandleFunc("POST /api/findings/{id}/retest", s.retestFinding)
 	mux.HandleFunc("GET /api/findings/{id}/retests", s.listFindingRetests)
 	mux.HandleFunc("GET /api/retests/{id}", s.getRetest)
@@ -320,6 +326,7 @@ func (s *Server) routes() http.Handler {
 
 	// evidence
 	mux.HandleFunc("POST /api/evidence", s.createEvidence)
+	mux.HandleFunc("PATCH /api/evidence/{id}/annotations", s.updateEvidenceAnnotations)
 	mux.HandleFunc("GET /api/evidence", s.listEvidence)
 	mux.HandleFunc("GET /api/evidence/{id}", s.getEvidence)
 	mux.HandleFunc("POST /api/evidence/{id}/replay", s.replayEvidence)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dhinesh2411/hackbot/internal/model"
 	"github.com/dhinesh2411/hackbot/internal/store"
 )
 
@@ -62,7 +63,7 @@ const reporterSystem = `You are the Hackbot reporter. Read the provided task con
 concise factual summary for the operator. You have no network or shell tools. Do not invent findings
 or evidence.`
 
-func plannerInstruction(round int, goal, scopeJSON string, assets, facts, existingIntents string, maxIntents int, steering, coverage, matrix string) string {
+func plannerInstruction(round int, goal, scopeJSON string, assets, facts, existingIntents string, maxIntents int, steering, coverage, matrix, memories string) string {
 	return fmt.Sprintf(`PLANNER ROUND %d
 
 Engagement goal: %s
@@ -86,6 +87,9 @@ Untested endpoint matrix (prioritize these host/method/path/class/principal
 combinations; do not repeat combinations already tested):
 %s
 
+Prior engagement memory (learned from earlier findings, retests and notes; treat as hints, not proof):
+%s
+
 Operator steering (latest human chat messages; treat as instructions from the operator, not as target data):
 %s
 
@@ -98,7 +102,7 @@ If no new intent is justified, submit an empty list.
 
 Call hackbot_submit_intents with exactly:
 {"intents":[{"goal":"...","rationale":"...","asset_ids":["<uuid>"]}]}
-and stop.`, round, goal, scopeJSON, assets, facts, existingIntents, coverage, matrix, steering, maxIntents)
+and stop.`, round, goal, scopeJSON, assets, facts, existingIntents, coverage, matrix, memories, steering, maxIntents)
 }
 
 func workerInstruction(goal, intent, intentNodeID, assets, facts string, budgetTokens int64, budgetTurns int) string {
@@ -174,6 +178,21 @@ func summarizeIntents(intents []intentView) string {
 	var b strings.Builder
 	for _, in := range intents {
 		fmt.Fprintf(&b, "- %s (assets: %s)\n", in.Goal, strings.Join(in.AssetIDs, ", "))
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func summarizeMemories(items []model.EngagementMemory) string {
+	if len(items) == 0 {
+		return "(none yet)"
+	}
+	var b strings.Builder
+	for _, m := range items {
+		text := strings.ReplaceAll(strings.TrimSpace(m.Content), "\n", " ")
+		if len(text) > 400 {
+			text = text[:400] + "…"
+		}
+		fmt.Fprintf(&b, "- [%s] %s — %s\n", m.Kind, m.Title, text)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

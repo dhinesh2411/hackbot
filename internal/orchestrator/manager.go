@@ -353,11 +353,15 @@ func (m *Manager) runTask(ctx context.Context, taskID uuid.UUID) {
 		if matrixErr != nil {
 			m.log.Warn("coverage matrix for planner", "task_id", taskID, "err", matrixErr)
 		}
+		memories, memErr := m.store.ListMemories(ctx, task.EngagementID, 20)
+		if memErr != nil {
+			m.log.Warn("learning memory for planner", "task_id", taskID, "err", memErr)
+		}
 		prompt := plannerInstruction(round, task.Goal, string(eng.ScopeRules),
 			summarizeAssets(assetViews(gs.Assets)), summarizeFacts(gs.Facts),
 			summarizeIntents(gs.Intents), m.cfg.MaxIntentsPerRound, steering,
 			fmt.Sprintf("%d/%d tested (%.0f%%); untested=%d", covTested, covTotal, covPct, covTotal-covTested),
-			coverageMatrixBlock(matrix))
+			coverageMatrixBlock(matrix), summarizeMemories(memories))
 		var plannerSess *model.Session
 		var out sessionOutcome
 		var lastPlannerErr error

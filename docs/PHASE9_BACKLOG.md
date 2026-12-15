@@ -34,6 +34,7 @@ deferred.
 - Short-window coverage speed: engagement profiles quick/standard/deep, bulk triage of non-applicable cells on task start, planner intents 12/round and up to 32 parallel workers. See `docs/COVERAGE_SPEED.md`.
 - BEH-65 retest configuration: full and compact skills imported; saved BEH-65 Retester worker agent uses the compact index + JSON/CSV request data. See `docs/BEH_65_RETEST.md`.
 - Verifier transport: HTTPS raw replay, mTLS client certs/private CA, multipart and binary body replay, and finding status `verified` on 2-of-2. See `docs/VERIFIER.md`.
+- TCS findings report: HTML/PDF report with TCS logo, annotated screenshots, human PoC steps/curl, remediation, one-click fix-bypass + retest verification, and engagement learning memory. See `docs/REPORTING.md`.
 - Coverage Matrix auto-updates from evidence/findings and explicit clean-test coverage; persisted finding endpoint identity; unauthenticated identity; 5s refresh + principal filter.
 
 ## Deferred

@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { api, downloadFile, errMessage, jsonInit } from "@/lib/api";
 import { useEngagement } from "@/lib/engagement";
 import { useApi } from "@/lib/hooks";
-import type { Engagement, ScopeRules } from "@/lib/types";
+import type { Engagement, EngagementMemory, ListResponse, ScopeRules } from "@/lib/types";
 import ScopeEditor from "@/components/ScopeEditor";
 import { Button, Card, ErrorBox, EmptyState, Field, Loading, PageHeader, Pill, Stat, fmtTime, scopeSummary } from "@/components/ui";
 
@@ -27,9 +27,16 @@ export default function EngagementsPage() {
   const [checkTarget, setCheckTarget] = useState("https://app.example.com/api");
   const [checkResult, setCheckResult] = useState<Record<string, unknown> | null>(null);
   const [checkError, setCheckError] = useState("");
+  const [memoryText, setMemoryText] = useState("");
+  const [memoryTitle, setMemoryTitle] = useState("");
+  const [memoryBusy, setMemoryBusy] = useState(false);
+  const [memoryError, setMemoryError] = useState("");
 
   const coverage = useApi<{ total: number; tested: number; untested: number; percent: number }>(
     selected ? `/api/engagements/${selected.id}/coverage` : null
+  );
+  const memories = useApi<ListResponse<EngagementMemory>>(
+    selected ? `/api/engagements/${selected.id}/memories?limit=20` : null
   );
 
   useEffect(() => {
@@ -74,6 +81,19 @@ export default function EngagementsPage() {
     } catch (e) { setCreateError(errMessage(e)); }
     finally { setAiScopeBusy(false); }
   };
+  const addMemory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || !memoryText.trim()) return;
+    setMemoryBusy(true); setMemoryError("");
+    try {
+      await api(`/api/engagements/${selected.id}/memories`, jsonInit("POST", {
+        kind: "note", title: memoryTitle.trim() || memoryText.trim().slice(0, 120), content: memoryText.trim(),
+      }));
+      setMemoryText(""); setMemoryTitle(""); memories.refresh();
+    } catch (e) { setMemoryError(errMessage(e)); }
+    finally { setMemoryBusy(false); }
+  };
+
   const check = async () => {
     if (!selected) return;
     setCheckError(""); setCheckResult(null);
@@ -145,7 +165,8 @@ export default function EngagementsPage() {
         <>
           <PageHeader title={selected.name} description={<span className="mono">{selected.id}</span>}
             actions={<>
-              <Button variant="ghost" onClick={() => downloadFile(`/api/engagements/${selected.id}/report.md?download=1`, `hackbot-${selected.name.replace(/\s+/g, "-")}.md`)}>Download report .md</Button>
+              <Button variant="ghost" onClick={() => downloadFile(`/api/engagements/${selected.id}/report.md?download=1`, `hackbot-${selected.name.replace(/\s+/g, "-")}.md`)}>Report .md</Button>
+              <Button onClick={() => window.open(`/api/engagements/${selected.id}/report.html?print=1`, "_blank", "noopener,noreferrer")}>Findings Report PDF</Button>
               <Button variant="danger" onClick={remove}>Delete</Button>
             </>} />
           <div className="grid grid-4">
@@ -181,6 +202,21 @@ export default function EngagementsPage() {
               ) : <p className="muted small" style={{ marginTop: 10 }}>Runs the same compiled scope engine as the tool gate.</p>}
             </Card>
           </div>
+          <Card>
+            <div className="row"><h2 style={{ margin: 0 }}>Learning memory</h2><div className="spacer" /><Pill tone="muted">{memories.data?.total ?? 0} note(s)</Pill></div>
+            <p className="muted small">Findings and fix-verification results automatically leave lessons here. The planner includes recent memories in later tasks for this engagement.</p>
+            <form className="row" onSubmit={addMemory} style={{ gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+              <input value={memoryTitle} onChange={e => setMemoryTitle(e.target.value)} placeholder="Title (optional)" style={{ width: 240 }} />
+              <input value={memoryText} onChange={e => setMemoryText(e.target.value)} placeholder="What should the next scan remember?" style={{ flex: 1, minWidth: 320 }} />
+              <Button type="submit" disabled={memoryBusy || !memoryText.trim()}>{memoryBusy ? "Saving…" : "Remember"}</Button>
+            </form>
+            {memoryError ? <ErrorBox message={memoryError} /> : null}
+            {memories.data?.items?.length ? (
+              <div className="table-wrap"><table><thead><tr><th>Kind</th><th>Lesson</th><th>When</th></tr></thead><tbody>
+                {memories.data.items.map(m => <tr key={m.id}><td><Pill tone={m.kind === "finding" ? "bad" : m.kind === "retest" ? "warn" : "muted"}>{m.kind}</Pill></td><td><strong>{m.title}</strong><div className="muted small">{m.content}</div></td><td className="muted small">{fmtTime(m.created_at)}</td></tr>)}
+              </tbody></table></div>
+            ) : <p className="muted small">No memories yet. Finding and retest events will populate this automatically, or add a note above.</p>}
+          </Card>
         </>
       ) : null}
     </div>

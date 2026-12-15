@@ -1,3 +1,33 @@
+## 2.3.15 — 2026-12-15
+
+TCS findings report, screenshot annotations, fix verification and learning memory.
+
+- **TCS-style HTML findings report**: cover page, confidentiality statement,
+  disclaimer, contact information, assessment overview, scope, severity
+  ratings, executive summary, vulnerability report card and technical findings.
+  TCS logo is embedded and shown on the cover, section headings and footer.
+  Export path: open `report.html?print=1` → browser **Print / Save as PDF**.
+  Endpoints: `/api/tasks/{id}/report.html`, `/api/engagements/{id}/report.html`,
+  `/api/findings/{id}/report.html`.
+- **Finding sections** include title, URL/endpoint, method, CVSS score/vector,
+  CWE/VRT, ATT&CK references, description, impact, annotated screenshot,
+  human-readable steps to reproduce, a generated curl command, evidence
+  SHA-256, verification status and remediation (with class-based defaults).
+- **Screenshot annotations**: migration 0030 adds `evidence.annotations`.
+  The Evidence viewer displays Playwright screenshot evidence and lets
+  offense/admin draw labeled boxes on it; annotations are saved and rendered
+  into the HTML/PDF report.
+- **Human PoC tab**: `GET /api/findings/{id}/poc` returns steps, curl, impact,
+  remediation and verification; the finding detail page shows the human steps
+  with raw JSON behind a disclosure.
+- **One-click fix verification**: the retest action now performs both a normal
+  replay and fix-bypass variants. New verdict `bypass_found` (migration 0030)
+  reopens the finding; `fixed` marks it `verified_fixed`.
+- **Engagement learning memory**: migration 0031 adds `engagement_memories`.
+  Findings and fix-verification results automatically leave compact lessons;
+  operators can add manual notes; the planner receives recent memories in
+  later tasks in the same engagement.
+
 ## 2.3.14 — 2026-12-13
 
 Verifier transport and status improvements.

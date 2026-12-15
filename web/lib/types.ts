@@ -91,10 +91,23 @@ export interface Finding {
   created_at: string; updated_at: string;
 }
 export interface FindingDetail extends Finding { evidence?: Evidence }
+export interface EvidenceAnnotation {
+  x: number; y: number; w: number; h: number; label: string; color: string;
+}
 export interface Evidence {
   id: UUID; task_id: UUID | null; request: unknown; response: unknown;
   method: string; url: string; status_code: number | null; sha256: string;
-  size_bytes: number; source: string; captured_at: string;
+  size_bytes: number; source: string; annotations?: EvidenceAnnotation[]; captured_at: string;
+}
+export interface HumanPOC {
+  finding_id: UUID; url: string; method: string; cvss: string; cvss_vector: string;
+  description: string; impact: string; steps: string[]; curl: string;
+  remediation: string; verification: string; verified: boolean;
+}
+export interface EngagementMemory {
+  id: UUID; engagement_id: UUID; task_id: UUID | null; finding_id: UUID | null;
+  kind: string; title: string; content: string; tags: string[];
+  created_by: string; created_at: string;
 }
 export interface OOBToken {
   id: UUID; task_id: UUID; token: string; url: string; label: string;

@@ -356,6 +356,7 @@ type Evidence struct {
 	SHA256      string          `json:"sha256"`
 	SizeBytes   int64           `json:"size_bytes"`
 	Source      string          `json:"source"`
+	Annotations json.RawMessage `json:"annotations"`
 	CapturedAt  time.Time       `json:"captured_at"`
 }
 
@@ -564,6 +565,20 @@ type FindingRetest struct {
 	Status     string     `json:"status"`
 	CreatedAt  time.Time  `json:"created_at"`
 	FinishedAt *time.Time `json:"finished_at"`
+}
+
+// EngagementMemory is a learned note from a finding, retest or operator.
+type EngagementMemory struct {
+	ID           uuid.UUID       `json:"id"`
+	EngagementID uuid.UUID       `json:"engagement_id"`
+	TaskID       *uuid.UUID      `json:"task_id"`
+	FindingID    *uuid.UUID      `json:"finding_id"`
+	Kind         string          `json:"kind"`
+	Title        string          `json:"title"`
+	Content      string          `json:"content"`
+	Tags         json.RawMessage `json:"tags"`
+	CreatedBy    string          `json:"created_by"`
+	CreatedAt    time.Time       `json:"created_at"`
 }
 
 // Replay is a stored-evidence replay through the normal gate.
