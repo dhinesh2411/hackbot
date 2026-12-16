@@ -18,6 +18,22 @@ The HTML opens with a **Print / Save as PDF** toolbar. Opening it with
 `?print=1` triggers the print dialog automatically; choose **Save as PDF**.
 Print CSS hides the toolbar and applies page breaks for findings.
 
+### Interim / partial reports
+
+Reports can be generated at any time, including while a task is still running
+or after only part of the coverage matrix has been tested.
+
+- A running/queued/paused task produces an **INTERIM REPORT** banner with the
+  current task status, token/turn budget used, asset coverage, matrix tested
+  percentage and finding count.
+- A stopped/cancelled/failed task or a completed scan with less than full
+  coverage produces a **PARTIAL COVERAGE REPORT**.
+- A completed task with full coverage produces a **FINAL REPORT**.
+- The banner and progress detail are included in the HTML print/PDF output.
+
+No special flag is required; export the same report URL and the correct state
+is detected automatically.
+
 ### Report structure
 
 1. Cover — TCS logo, client/engagement name, title, date, project, version

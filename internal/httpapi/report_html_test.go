@@ -73,6 +73,7 @@ func TestReportHTMLAndAnnotationAndMemory(t *testing.T) {
 		"TCS", "data:image/png;base64,", "IDOR on user profile", "/api/users?id=1",
 		"Steps to Reproduce", "curl -sS -X GET", "Enforce object ownership checks server-side.",
 		"CVSS", "7.5", "IDOR endpoint", "2-of-2 verified", "window.print()",
+		"INTERIM REPORT", "task status: queued",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("report.html missing %q", want)

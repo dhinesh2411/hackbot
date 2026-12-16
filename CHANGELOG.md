@@ -1,3 +1,17 @@
+## 2.3.16 — 2026-12-16
+
+Interim and partial-coverage reports.
+
+- Reports can be exported at any time, including while a task is running.
+- Task status, asset coverage, coverage-matrix tested percentage and finding
+  count are included as report status detail.
+- The report automatically labels itself:
+  - **INTERIM REPORT** — scan in progress (queued/planning/running/paused/awaiting approval)
+  - **PARTIAL COVERAGE REPORT** — stopped/cancelled/failed task or incomplete coverage
+  - **FINAL REPORT** — completed task with full coverage
+- The status banner and progress detail appear on the cover, executive summary
+  and HTML print/PDF output. No extra flag is required.
+
 ## 2.3.15 — 2026-12-15
 
 TCS findings report, screenshot annotations, fix verification and learning memory.

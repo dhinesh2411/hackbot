@@ -5,7 +5,7 @@ internal security competitions and engagements. Hackbot owns scope enforcement,
 approvals, evidence and the exploration graph; it delegates every LLM call to
 [opencode](https://opencode.ai) sessions (planner / worker / reporter).
 
-> **Release 2.3.15 — Phase 9: Red Team Arsenal + operation templates, three execution modes (human / semi-human / full auto), red-team activities, target-aware Agent Builder, unlimited-zero budgets, live Coverage Matrix, more bounty tools, OOB callbacks and report-grade findings.** Adds human/semi-human/full-auto approval modes (full auto never prompts and auto-activates a linked activity; scope stays enforced), a Coverage Matrix that follows evidence/findings automatically, an HTTP out-of-band collector, multipart uploads, iframe support, HAR/WebSocket viewer, CVSS/VRT/CWE/remediation fields with SARIF export, h1.db duplicate pre-check, Prometheus metrics and backup/bridge tooling. Phase 8c/8d/8e principals, skill catalog, secure login, verifier hardening and report redaction/PDF remain included.
+> **Release 2.3.16 — Phase 9: Red Team Arsenal + operation templates, three execution modes (human / semi-human / full auto), red-team activities, target-aware Agent Builder, unlimited-zero budgets, live Coverage Matrix, more bounty tools, OOB callbacks and report-grade findings.** Adds human/semi-human/full-auto approval modes (full auto never prompts and auto-activates a linked activity; scope stays enforced), a Coverage Matrix that follows evidence/findings automatically, an HTTP out-of-band collector, multipart uploads, iframe support, HAR/WebSocket viewer, CVSS/VRT/CWE/remediation fields with SARIF export, h1.db duplicate pre-check, Prometheus metrics and backup/bridge tooling. Phase 8c/8d/8e principals, skill catalog, secure login, verifier hardening and report redaction/PDF remain included.
 >
 > Phase 6: the phase-5 team/RBAC platform gains a real tool registry
 > and per-engagement toolset, structured bulk-paste scope UX with URL path
@@ -24,6 +24,14 @@ cells `inconclusive` without overwriting real tests. Planner intents per round
 default to 12 and tasks support up to 32 parallel workers (8–16 practical on a
 32 GB host); use `quick` for a 6–9 hour window. See
 [docs/COVERAGE_SPEED.md](docs/COVERAGE_SPEED.md) for sizing and presets.
+
+## Interim and partial reports
+
+Export a report at any time. A running task is marked **INTERIM REPORT** with
+the current task status, asset coverage, matrix tested percentage and finding
+count; a stopped/incomplete scan is marked **PARTIAL COVERAGE REPORT**. The
+same HTML print / Save as PDF path is used. See
+[docs/REPORTING.md](docs/REPORTING.md).
 
 ## TCS findings report and fix verification
 

@@ -91,6 +91,13 @@ type reportData struct {
 	CoveragePct  float64
 	Print        bool
 	IsTaskReport bool
+	Interim      bool
+	Partial      bool
+	StatusLabel  string
+	StatusDetail string
+	MatrixTotal  int
+	MatrixTested int
+	MatrixPct    float64
 }
 
 func (s *Server) reportHTML(w http.ResponseWriter, r *http.Request) {
@@ -201,6 +208,59 @@ func (s *Server) buildReportData(ctx context.Context, eng *model.Engagement, tas
 	if totalAssets > 0 {
 		data.CoveragePct = float64(testedAssets) / float64(totalAssets) * 100
 	}
+	if mm, err := s.store.CoverageMatrixSummary(ctx, eng.ID, 1); err == nil {
+		data.MatrixTotal, data.MatrixTested = mm.Total, mm.Tested
+		if mm.Total > 0 {
+			data.MatrixPct = float64(mm.Tested) / float64(mm.Total) * 100
+		}
+	}
+	for _, t := range tasks {
+		switch t.Status {
+		case "completed":
+		case "cancelled", "failed", "stalled":
+			data.Partial = true
+		default:
+			data.Interim = true
+		}
+	}
+	if (totalAssets > 0 && data.CoveragePct < 99.9) || (data.MatrixTotal > 0 && data.MatrixPct < 99.9) {
+		data.Partial = true
+	}
+	data.StatusLabel = "FINAL REPORT"
+	if data.Interim {
+		data.StatusLabel = "INTERIM REPORT"
+	} else if data.Partial {
+		data.StatusLabel = "PARTIAL COVERAGE REPORT"
+	}
+	statusBits := []string{}
+	if len(tasks) > 0 {
+		if isTask {
+			statusBits = append(statusBits, "task status: "+tasks[0].Status)
+		} else {
+			done := 0
+			for _, t := range tasks {
+				if t.Status == "completed" {
+					done++
+				}
+			}
+			statusBits = append(statusBits, fmt.Sprintf("tasks completed: %d/%d", done, len(tasks)))
+		}
+	}
+	if isTask && len(tasks) > 0 {
+		t := tasks[0]
+		if t.BudgetTokens > 0 {
+			statusBits = append(statusBits, fmt.Sprintf("token budget used: %.1f%%", float64(t.TokensUsed)/float64(t.BudgetTokens)*100))
+		}
+		if t.BudgetTurns > 0 {
+			statusBits = append(statusBits, fmt.Sprintf("turn budget used: %.1f%%", float64(t.TurnsUsed)/float64(t.BudgetTurns)*100))
+		}
+	}
+	statusBits = append(statusBits, fmt.Sprintf("asset coverage: %.1f%% (%d/%d)", data.CoveragePct, data.AssetsTested, data.AssetsTotal))
+	if data.MatrixTotal > 0 {
+		statusBits = append(statusBits, fmt.Sprintf("matrix tested: %.1f%% (%d/%d)", data.MatrixPct, data.MatrixTested, data.MatrixTotal))
+	}
+	statusBits = append(statusBits, fmt.Sprintf("findings in this report: %d", data.Total))
+	data.StatusDetail = strings.Join(statusBits, " · ")
 	for _, t := range tasks {
 		fs, err := s.store.ListFindingsWithEvidence(ctx, t.ID)
 		if err != nil {
@@ -219,6 +279,9 @@ func (s *Server) buildReportData(ctx context.Context, eng *model.Engagement, tas
 				data.Verified++
 			}
 		}
+	}
+	if data.StatusDetail == "" || strings.HasSuffix(data.StatusDetail, "findings in this report: 0") {
+		data.StatusDetail = strings.TrimSuffix(data.StatusDetail, "findings in this report: 0") + fmt.Sprintf("findings in this report: %d", data.Total)
 	}
 	return data, nil
 }
@@ -679,7 +742,12 @@ var reportHTMLTemplate = htmltemplate.Must(htmltemplate.New("report").Parse(`<!d
   .page { max-width: 980px; margin: 26px auto; background:#fff; padding: 38px 48px; box-shadow: 0 4px 24px rgba(15,23,42,.12); }
   .cover { min-height: 760px; display:flex; flex-direction:column; }
   .cover-logo { height: 46px; width:auto; align-self:flex-start; }
-  .cover .conf { margin-top: 86px; letter-spacing:.08em; font-weight:700; color:var(--accent); }
+  .cover .conf { margin-top: 46px; letter-spacing:.08em; font-weight:700; color:var(--accent); }
+  .status-banner { margin-top: 18px; display:inline-block; padding:6px 12px; border-radius:5px; font-weight:800; letter-spacing:.08em; font-size:10pt; }
+  .status-banner.interim { background:#fff7e6; color:#92400e; border:1px solid #d97706; }
+  .status-banner.partial { background:#eff8ff; color:#175cd3; border:1px solid #84caff; }
+  .status-banner.final { background:#ecfdf3; color:#067647; border:1px solid #75e0a7; }
+  .status-detail { font-size:10pt; color:var(--muted); margin-top:8px; }
   .cover h1 { font-size: 40px; margin: 8px 0 0; letter-spacing:.02em; }
   .cover h2 { font-size: 22px; font-weight:600; margin: 6px 0 22px; color:var(--muted); }
   .cover .prepared { margin-top: 18px; font-size: 13pt; }
@@ -750,9 +818,11 @@ var reportHTMLTemplate = htmltemplate.Must(htmltemplate.New("report").Parse(`<!d
   <section class="cover">
     <img class="cover-logo" src="{{.Logo}}" alt="TCS logo">
     <div class="conf">BUSINESS CONFIDENTIAL</div>
+    {{if .Interim}}<div class="status-banner interim">INTERIM REPORT — SCAN IN PROGRESS</div>{{else if .Partial}}<div class="status-banner partial">PARTIAL COVERAGE REPORT</div>{{else}}<div class="status-banner final">FINAL REPORT</div>{{end}}
     <h1>{{.Client}}</h1>
-    <h2>Security Assessment Findings Report</h2>
+    <h2>{{if .Interim}}Interim Security Assessment Findings Report{{else if .Partial}}Partial Security Assessment Findings Report{{else}}Security Assessment Findings Report{{end}}</h2>
     <div class="prepared">Prepared by <strong>TCS</strong> Security Assessment Team</div>
+    <p class="status-detail">{{.StatusDetail}}</p>
     <table>
       <tr><td>Date</td><td>{{.Date}}</td></tr>
       <tr><td>Project</td><td>{{.Project}}</td></tr>
@@ -811,6 +881,7 @@ var reportHTMLTemplate = htmltemplate.Must(htmltemplate.New("report").Parse(`<!d
 
   <section class="section page-break">
     <h1><img class="mini-logo" src="{{.Logo}}" alt=""> Executive Summary</h1>
+    {{if or .Interim .Partial}}<div class="notice"><strong>{{.StatusLabel}}.</strong> This report was generated before the assessment reached 100% completion. {{.StatusDetail}}. Findings reflect evidence captured by {{.Generated}}; rerun the report later for the final state.</div>{{end}}
     <p>TCS assessed {{.Client}} and recorded {{.Total}} finding(s). {{.Verified}} finding(s) are 2-of-2 verified with replayable evidence.</p>
     <div class="summary-cards">
       <div class="summary-card"><span class="muted">Critical</span><strong>{{index .Counts "critical"}}</strong></div>
@@ -819,6 +890,7 @@ var reportHTMLTemplate = htmltemplate.Must(htmltemplate.New("report").Parse(`<!d
       <div class="summary-card"><span class="muted">Low</span><strong>{{index .Counts "low"}}</strong></div>
       <div class="summary-card"><span class="muted">Info</span><strong>{{index .Counts "info"}}</strong></div>
       <div class="summary-card"><span class="muted">Assets tested</span><strong>{{.AssetsTested}}/{{.AssetsTotal}}</strong></div>
+      <div class="summary-card"><span class="muted">Matrix tested</span><strong>{{printf "%.0f" .MatrixPct}}%</strong></div>
     </div>
     <p>Coverage snapshot: {{printf "%.1f" .CoveragePct}}% of known assets have been tested. The technical findings below provide endpoint/URL, evidence, annotated PoC screenshots when available, reproduction steps, CVSS and remediation.</p>
   </section>
